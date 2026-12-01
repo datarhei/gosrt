@@ -117,9 +117,9 @@ type StatisticsInstantaneous struct {
 	ByteSendBuf           uint64  // Instantaneous (current) value of pktSndBuf, but expressed in bytes, including payload and all headers (IP, TCP, SRT)
 	MsSendBuf             uint64  // The timespan (msec) of packets in the sender's buffer (unacknowledged packets)
 	MsSendTsbPdDelay      uint64  // Timestamp-based Packet Delivery Delay value of the peer
-	PktRecvBuf            uint64  // The number of acknowledged packets in receiver's buffer
+	PktRecvBuf            uint64  // The number of packets in the receiver's buffer
 	ByteRecvBuf           uint64  // Instantaneous (current) value of pktRcvBuf, expressed in bytes, including payload and all headers (IP, TCP, SRT)
-	MsRecvBuf             uint64  // The timespan (msec) of acknowledged packets in the receiver's buffer
+	MsRecvBuf             uint64  // The timespan (msec) of the packets in the receiver's buffer, from the first to the last one plus one millisecond
 	MsRecvTsbPdDelay      uint64  // Timestamp-based Packet Delivery Delay value set on the socket via SRTO_RCVLATENCY or SRTO_LATENCY
 	PktReorderTolerance   uint64  // Instant value of the packet reorder tolerance
 	PktRecvAvgBelatedTime uint64  // Accumulated difference between the current time and the time-to-play of a packet that is received late

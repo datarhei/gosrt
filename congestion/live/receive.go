@@ -129,8 +129,43 @@ func (r *receiver) Stats() congestion.ReceiveStats {
 	r.statistics.MbpsEstimatedLinkCapacity = r.avgLinkCapacity * packet.MAX_PAYLOAD_SIZE * 8 / 1024 / 1024
 	r.statistics.PktLossRate = r.rate.pktLossRate
 	r.statistics.PktReorderTolerance = uint64(r.reorderTolerance)
+	r.statistics.MsBuf = r.timespan()
 
 	return r.statistics
+}
+
+// timespan returns the timespan of the packets in the buffer in milliseconds. As in libsrt, it's the time
+// from the first to the last packet in the buffer, including the packets behind a gap, plus one millisecond
+// as the duration of a packet. Packets that are dropped only hold their place and are not taken into account.
+// The caller must hold the lock.
+func (r *receiver) timespan() uint64 {
+	isDropped := func(e *list.Element) bool {
+		_, ok := r.dropped[e.Value.(packet.Packet).Header().PacketSequenceNumber.Val()]
+		return ok
+	}
+
+	first := r.packetList.Front()
+	for first != nil && isDropped(first) {
+		first = first.Next()
+	}
+
+	if first == nil {
+		return 0
+	}
+
+	last := r.packetList.Back()
+	for last != first && isDropped(last) {
+		last = last.Prev()
+	}
+
+	start := first.Value.(packet.Packet).Header().PktTsbpdTime
+	end := last.Value.(packet.Packet).Header().PktTsbpdTime
+
+	if end < start {
+		return 0
+	}
+
+	return (end-start)/1_000 + 1
 }
 
 func (r *receiver) PacketRate() (pps, bps, capacity float64) {
@@ -335,15 +370,7 @@ func (r *receiver) periodicACK(now uint64) (ok bool, sequenceNumber circular.Num
 		}
 	}
 
-	minPktTsbpdTime, maxPktTsbpdTime := uint64(0), uint64(0)
 	ackSequenceNumber := r.lastACKSequenceNumber
-
-	e := r.packetList.Front()
-	if e != nil {
-		p := e.Value.(packet.Packet)
-
-		minPktTsbpdTime = p.Header().PktTsbpdTime
-	}
 
 	// Find the sequence number up until we have all in a row.
 	// Where the first gap is (or at the end of the list) is where we can ACK to.
@@ -366,8 +393,6 @@ func (r *receiver) periodicACK(now uint64) (ok bool, sequenceNumber circular.Num
 		// Check if the packet is the next in the row.
 		if p.Header().PacketSequenceNumber.Equals(ackSequenceNumber.Inc()) {
 			ackSequenceNumber = p.Header().PacketSequenceNumber
-			maxPktTsbpdTime = p.Header().PktTsbpdTime
-			r.statistics.MsBuf = (maxPktTsbpdTime - minPktTsbpdTime) / 1_000
 			continue
 		}
 

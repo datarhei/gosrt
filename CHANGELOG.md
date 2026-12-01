@@ -16,3 +16,6 @@
   that arrive after they have been delivered. libsrt counts them as belated.
 - Add the header size of the late packets to ByteRecvLate, not that of the
   belated packets.
+- Report MsRecvBuf as the timespan from the first to the last packet in the
+  receive buffer plus one millisecond, as libsrt does. It was stale while a gap
+  was pending and after the buffer became empty.
