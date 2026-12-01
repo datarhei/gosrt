@@ -14,3 +14,5 @@
   connection instead of delivering them, and count them as dropped, as libsrt does.
 - Also count packets that arrive below the ACK point as belated, like packets
   that arrive after they have been delivered. libsrt counts them as belated.
+- Add the header size of the late packets to ByteRecvLate, not that of the
+  belated packets.
