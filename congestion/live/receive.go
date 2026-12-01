@@ -231,7 +231,11 @@ func (r *receiver) push(pkt packet.Packet, dropped bool) {
 	}
 
 	if pkt.Header().PacketSequenceNumber.Lte(r.lastACKSequenceNumber) {
-		// Already acknowledged, ignoring
+		// Already acknowledged, ignoring. E.g. a retransmission of a packet that arrived meanwhile
+		// out of order. As in libsrt, it is counted as belated.
+		r.statistics.PktBelated++
+		r.statistics.ByteBelated += pktLen
+
 		r.statistics.PktDrop++
 		r.statistics.ByteDrop += pktLen
 

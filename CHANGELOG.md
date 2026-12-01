@@ -12,3 +12,5 @@
   when registering later gaps, preserving the TTL of other missing packets.
 - Drop packets that can't be decrypted and unencrypted packets on an encrypted
   connection instead of delivering them, and count them as dropped, as libsrt does.
+- Also count packets that arrive below the ACK point as belated, like packets
+  that arrive after they have been delivered. libsrt counts them as belated.
