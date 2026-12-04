@@ -330,10 +330,10 @@ func newSRTConn(config srtConnConfig) *srtConn {
 	if c.version == 4 {
 		// libsrt-1.2.3 receiver doesn't like it when the payload is larger than 7*188 bytes.
 		// Here we just take a multiple of a mpegts chunk size.
-		c.writeData = make([]byte, int(payloadSize/188*188))
+		c.writeData = make([]byte, payloadSize/188*188)
 	} else {
 		// For v5 we use the max. payload size: https://github.com/Haivision/srt/issues/876
-		c.writeData = make([]byte, int(payloadSize))
+		c.writeData = make([]byte, payloadSize)
 	}
 
 	c.readQueue = make(chan packet.Packet, 1024)
