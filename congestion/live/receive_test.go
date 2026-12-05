@@ -720,6 +720,108 @@ func TestRecvLate(t *testing.T) {
 	require.Equal(t, uint64(1), recv.statistics.PktLate)
 }
 
+func TestRecvBelatedBelowACK(t *testing.T) {
+	recv := mockLiveRecv(nil, nil, nil)
+
+	addr, _ := net.ResolveIPAddr("ip", "127.0.0.1")
+
+	push := func(i uint32, retransmitted bool) {
+		p := packet.NewPacket(addr)
+		p.Header().PacketSequenceNumber = circular.New(i, packet.MAX_SEQUENCENUMBER)
+		p.Header().PktTsbpdTime = uint64(i + 100)
+		p.Header().RetransmittedPacketFlag = retransmitted
+		p.SetData([]byte("abcd"))
+
+		recv.Push(p)
+	}
+
+	// 2 is missing and arrives out of order, filling the gap
+	push(0, false)
+	push(1, false)
+	push(3, false)
+	push(4, false)
+	push(2, false)
+
+	// The ACK moves past 2, nothing is delivered yet
+	recv.Tick(10)
+	require.Equal(t, uint32(4), recv.lastACKSequenceNumber.Val())
+	require.Equal(t, uint64(5), recv.statistics.PktBuf)
+
+	// The retransmission of 2 arrives below the ACK
+	push(2, true)
+
+	require.Equal(t, uint64(1), recv.statistics.PktBelated)
+	require.Equal(t, uint64(4), recv.statistics.ByteBelated)
+	require.Equal(t, uint64(1), recv.statistics.PktDrop)
+	require.Equal(t, uint64(4), recv.statistics.ByteDrop)
+	require.Equal(t, uint64(5), recv.statistics.PktBuf)
+}
+
+func TestRecvMsBuf(t *testing.T) {
+	recv := mockLiveRecv(nil, nil, nil)
+
+	addr, _ := net.ResolveIPAddr("ip", "127.0.0.1")
+
+	push := func(i uint32, dropped bool) {
+		p := packet.NewPacket(addr)
+		p.Header().PacketSequenceNumber = circular.New(i, packet.MAX_SEQUENCENUMBER)
+		p.Header().PktTsbpdTime = uint64(100_000 + i*10_000)
+
+		if dropped {
+			recv.PushDropped(p)
+		} else {
+			recv.Push(p)
+		}
+	}
+
+	require.Equal(t, uint64(0), recv.Stats().MsBuf)
+
+	// A dropped packet only holds its place, it isn't taken into account
+	push(0, true)
+	require.Equal(t, uint64(0), recv.Stats().MsBuf)
+
+	// A single packet has a timespan of 1ms
+	push(1, false)
+	require.Equal(t, uint64(1), recv.Stats().MsBuf)
+
+	for i := uint32(2); i <= 5; i++ {
+		push(i, false)
+	}
+	require.Equal(t, uint64(41), recv.Stats().MsBuf)
+
+	// 6 is missing, the packets behind the gap are part of the timespan, the dropped 8 at the end isn't
+	push(7, false)
+	push(8, true)
+	require.Equal(t, uint64(61), recv.Stats().MsBuf)
+
+	// 0 to 3 are delivered, 4 to 8 are left
+	recv.Tick(135_000)
+	require.Equal(t, uint64(31), recv.Stats().MsBuf)
+
+	// 4 and 5 are delivered, only 7 and the dropped 8 are left behind the gap
+	recv.Tick(165_000)
+	require.Equal(t, uint64(1), recv.Stats().MsBuf)
+
+	// The buffer is empty
+	recv.Tick(200_000)
+	require.Equal(t, uint64(0), recv.Stats().PktBuf)
+	require.Equal(t, 0, recv.packetList.Len())
+	require.Equal(t, uint64(0), recv.Stats().MsBuf)
+
+	// If the last packet is to be delivered before the first one, the timespan is 0
+	p := packet.NewPacket(addr)
+	p.Header().PacketSequenceNumber = circular.New(9, packet.MAX_SEQUENCENUMBER)
+	p.Header().PktTsbpdTime = 300_000
+	recv.Push(p)
+
+	p = packet.NewPacket(addr)
+	p.Header().PacketSequenceNumber = circular.New(10, packet.MAX_SEQUENCENUMBER)
+	p.Header().PktTsbpdTime = 290_000
+	recv.Push(p)
+
+	require.Equal(t, uint64(0), recv.Stats().MsBuf)
+}
+
 func TestRecvLost(t *testing.T) {
 	recv := mockLiveRecv(
 		func(seq circular.Number, light bool) {},

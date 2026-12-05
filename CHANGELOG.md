@@ -14,3 +14,10 @@
   when registering later gaps, preserving the TTL of other missing packets.
 - Drop packets that can't be decrypted and unencrypted packets on an encrypted
   connection instead of delivering them, and count them as dropped, as libsrt does.
+- Also count packets that arrive below the ACK point as belated, like packets
+  that arrive after they have been delivered. libsrt counts them as belated.
+- Add the header size of the late packets to ByteRecvLate, not that of the
+  belated packets.
+- Report MsRecvBuf as the timespan from the first to the last packet in the
+  receive buffer plus one millisecond, as libsrt does. It was stale while a gap
+  was pending and after the buffer became empty.

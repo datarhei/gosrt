@@ -131,7 +131,7 @@ type ReceiveStats struct {
 	PktBelated  uint64
 	ByteBelated uint64
 
-	// The toal number of packets that arrived out of order, but still in time.
+	// The total number of packets that arrived out of order, but still in time.
 	PktLate  uint64
 	ByteLate uint64
 
