@@ -1,4 +1,4 @@
-ARG BUILD_IMAGE=golang:1.25-alpine
+ARG BUILD_IMAGE=golang:1.26-alpine
 
 FROM $BUILD_IMAGE AS builder
 
