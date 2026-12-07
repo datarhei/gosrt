@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"net"
+	"os"
 	"runtime"
 	"strconv"
 	"sync"
@@ -959,4 +960,53 @@ func TestListenDistinctPeersSameSocketId(t *testing.T) {
 	stop()
 
 	require.Equal(t, 2, <-requests)
+}
+
+// A datagram larger than the MSS must be dropped without ending the listener.
+// On Windows, the read of such a datagram used to fail and close the listener.
+// Elsewhere it was truncated to the MSS and processed.
+func TestListenOversizedDatagram(t *testing.T) {
+	ln, err := Listen("srt", "127.0.0.1:6003", DefaultConfig())
+	require.NoError(t, err)
+	defer ln.Close()
+
+	go ln.Accept(func(req ConnRequest) ConnType {
+		return SUBSCRIBE
+	})
+
+	conn, err := net.Dial("udp", "127.0.0.1:6003")
+	require.NoError(t, err)
+	defer conn.Close()
+
+	// induction request, padded beyond the MSS
+	p := packet.NewPacket(conn.RemoteAddr())
+	p.Header().IsControlPacket = true
+	p.Header().ControlType = packet.CTRLTYPE_HANDSHAKE
+	sendcif := &packet.CIFHandshake{
+		IsRequest:                   true,
+		Version:                     4,
+		ExtensionField:              2,
+		InitialPacketSequenceNumber: circular.New(10000, packet.MAX_SEQUENCENUMBER),
+		MaxTransmissionUnitSize:     MAX_MSS_SIZE,
+		MaxFlowWindowSize:           25600,
+		HandshakeType:               packet.HSTYPE_INDUCTION,
+		SRTSocketId:                 55555,
+	}
+	sendcif.PeerIP.FromNetAddr(conn.LocalAddr())
+	p.MarshalCIF(sendcif)
+	var buf bytes.Buffer
+	err = p.Marshal(&buf)
+	require.NoError(t, err)
+	buf.Write(make([]byte, 2000-buf.Len()))
+	_, err = conn.Write(buf.Bytes())
+	require.NoError(t, err)
+
+	// no induction response
+	conn.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+	_, err = conn.Read(make([]byte, 2048))
+	require.ErrorIs(t, err, os.ErrDeadlineExceeded)
+
+	c, err := Dial("srt", "127.0.0.1:6003", DefaultConfig())
+	require.NoError(t, err)
+	c.Close()
 }
