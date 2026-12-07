@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/datarhei/gosrt/packet"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -230,4 +231,19 @@ func TestPktRecvLoss(t *testing.T) {
 
 	require.Equal(t, uint64(len(message)+44), statsWriter.Accumulated.ByteSent)
 	require.Equal(t, uint64(1), statsWriter.Accumulated.PktSent)
+}
+
+func TestByteRecvLate(t *testing.T) {
+	// The helper passes the packets through a connection, the encryption doesn't matter here
+	u := newUndecryptTest(t)
+	u.c.statistics.headerSize = 44
+
+	u.push(100, packet.EvenKeyEncrypted, "a")
+	u.push(102, packet.EvenKeyEncrypted, "c")
+	u.push(101, packet.EvenKeyEncrypted, "b") // arrives out of order, but in time
+
+	s := u.stats()
+	require.Equal(t, uint64(1), s.PktRecvLate)
+	require.Equal(t, uint64(0), s.PktRecvBelated)
+	require.Equal(t, uint64(1+44), s.ByteRecvLate)
 }
