@@ -152,7 +152,9 @@ func DialWithContext(ctx context.Context, network, address string, config Config
 	dl.initialPacketSequenceNumber = circular.New(seqNum&packet.MAX_SEQUENCENUMBER, packet.MAX_SEQUENCENUMBER)
 
 	go func() {
-		buffer := make([]byte, MAX_MSS_SIZE) // MTU size
+		// Large enough for any UDP datagram. On Windows, reading a datagram
+		// larger than the buffer fails with WSAEMSGSIZE.
+		buffer := make([]byte, 65536)
 
 		for {
 			if dl.isShutdown() {
@@ -174,6 +176,10 @@ func DialWithContext(ctx context.Context, network, address string, config Config
 
 				dl.doneChan <- err
 				return
+			}
+
+			if n > MAX_MSS_SIZE {
+				continue
 			}
 
 			p, err := packet.NewPacketFromData(dl.remoteAddr, buffer[:n])
