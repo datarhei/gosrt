@@ -638,3 +638,104 @@ func TestDialV5MissingExtension(t *testing.T) {
 	_, err = Dial("srt", "127.0.0.1:6003", DefaultConfig())
 	require.EqualError(t, err, "missing handshake extension")
 }
+
+// answerHandshake answers the dialer's handshake requests on ln like gosrt's
+// listener does: an HSv5 induction response, then an echo of the conclusion
+// request. tweak may change each answer and return packets to send before it.
+func answerHandshake(t *testing.T, ln net.PacketConn, tweak func(*packet.CIFHandshake) []*packet.CIFHandshake) {
+	buf := make([]byte, MAX_MSS_SIZE)
+	for {
+		n, addr, err := ln.ReadFrom(buf)
+		if err != nil {
+			return // the test closed ln
+		}
+		p, err := packet.NewPacketFromData(addr, buf[:n])
+		if err != nil || !p.Header().IsControlPacket || p.Header().ControlType != packet.CTRLTYPE_HANDSHAKE {
+			continue // e.g. the dialer's shutdown
+		}
+		cif := &packet.CIFHandshake{}
+		if err := p.UnmarshalCIF(cif); err != nil {
+			t.Error(err)
+			return
+		}
+		p.Header().DestinationSocketId = cif.SRTSocketId
+		cif.IsRequest = false
+		if cif.HandshakeType == packet.HSTYPE_INDUCTION {
+			cif.Version, cif.ExtensionField, cif.SynCookie = 5, 0x4A17, 1234
+		} else {
+			cif.SRTSocketId = 9876
+		}
+		for _, answer := range append(tweak(cif), cif) {
+			p.MarshalCIF(answer)
+			var out bytes.Buffer
+			if err := p.Marshal(&out); err != nil {
+				t.Error(err)
+				return
+			}
+			if _, err := ln.WriteTo(out.Bytes(), addr); err != nil {
+				return // the test closed ln
+			}
+		}
+	}
+}
+
+func TestDialHandshakeChecks(t *testing.T) {
+	tests := map[string]struct {
+		tweak func(*packet.CIFHandshake) []*packet.CIFHandshake
+		err   string
+	}{
+		// An MTU below 44 used to wrap around in the payload size and allocate ~4 GiB.
+		// The dialer ignores the MTU of the induction response.
+		"mtu 43": {func(cif *packet.CIFHandshake) []*packet.CIFHandshake {
+			cif.MaxTransmissionUnitSize = 43
+			return nil
+		}, "effective MSS too small (43 bytes) to fit the minimal payload size (32 bytes)"},
+		"mtu 75": {func(cif *packet.CIFHandshake) []*packet.CIFHandshake {
+			cif.MaxTransmissionUnitSize = MIN_MSS_SIZE - 1
+			return nil
+		}, "effective MSS too small (75 bytes) to fit the minimal payload size (32 bytes)"},
+		// A CONCLUSION instead of the INDUCTION used to skip the crypto setup. Version 0
+		// also matches dl.version before the INDUCTION.
+		"conclusion first": {func(cif *packet.CIFHandshake) []*packet.CIFHandshake {
+			cif.HandshakeType, cif.Version = packet.HSTYPE_CONCLUSION, 0
+			return nil
+		}, "peer responded with an unexpected CONCLUSION (version 0)"},
+		"version change": {func(cif *packet.CIFHandshake) []*packet.CIFHandshake {
+			if cif.HandshakeType == packet.HSTYPE_CONCLUSION {
+				cif.Version = 4
+			}
+			return nil
+		}, "peer responded with an unexpected CONCLUSION (version 4)"},
+		// A late HSv4 INDUCTION must not replace the version of the conclusion request
+		"duplicate induction": {func(cif *packet.CIFHandshake) []*packet.CIFHandshake {
+			if cif.HandshakeType != packet.HSTYPE_CONCLUSION {
+				return nil
+			}
+			return []*packet.CIFHandshake{{Version: 4, ExtensionField: 2, HandshakeType: packet.HSTYPE_INDUCTION, InitialPacketSequenceNumber: cif.InitialPacketSequenceNumber}}
+		}, ""},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			ln, err := net.ListenPacket("udp", "127.0.0.1:6003")
+			require.NoError(t, err)
+			done := make(chan struct{})
+			go func() {
+				answerHandshake(t, ln, tc.tweak)
+				close(done)
+			}()
+			defer func() {
+				ln.Close()
+				<-done
+			}()
+
+			conn, err := Dial("srt", "127.0.0.1:6003", DefaultConfig())
+			if tc.err != "" {
+				require.EqualError(t, err, tc.err)
+				return
+			}
+			require.NoError(t, err)
+			conn.Close()
+		})
+	}
+}
