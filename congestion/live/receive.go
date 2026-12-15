@@ -12,6 +12,9 @@ import (
 	"github.com/datarhei/gosrt/packet"
 )
 
+// defaultBufferPackets is the size of the receive buffer in packets if none is given, as libsrt's DEF_BUFFER_SIZE.
+const defaultBufferPackets = 8192
+
 // ReceiveConfig is the configuration for the liveRecv congestion control
 type ReceiveConfig struct {
 	InitialSequenceNumber circular.Number
@@ -19,9 +22,15 @@ type ReceiveConfig struct {
 	PeriodicNAKInterval   uint64 // microseconds
 	MaxDropDistance       uint32 // packets ahead of ACK; zero uses the default FC window
 	ReorderTolerance      uint32 // packets, max. reorder tolerance (SRTO_LOSSMAXTTL)
+	BufferPackets         uint32 // packets, size of the receive buffer (SRTO_RCVBUF); zero uses libsrt's default
 	OnSendACK             func(seq circular.Number, light bool)
 	OnSendNAK             func(list []circular.Number)
 	OnDeliver             func(p packet.Packet)
+
+	// OnSequenceDiscrepancy is called with the sequence number of a packet that is past the end of the
+	// empty receive buffer. As in libsrt, receiving can't continue and the connection should be closed.
+	// It's called with the receiver's lock held and must not call back into the receiver.
+	OnSequenceDiscrepancy func(seq circular.Number)
 }
 
 // receiver implements the Receiver interface
@@ -33,6 +42,7 @@ type receiver struct {
 	dropped                     map[uint32]struct{} // sequence numbers of packets in packetList that are dropped
 	dropRanges                  []dropRange
 	maxDropDistance             uint32
+	bufferPackets               uint32 // packets
 	lock                        sync.RWMutex
 
 	nPackets uint
@@ -71,9 +81,10 @@ type receiver struct {
 		pktLossRate float64
 	}
 
-	sendACK func(seq circular.Number, light bool)
-	sendNAK func(list []circular.Number)
-	deliver func(p packet.Packet)
+	sendACK               func(seq circular.Number, light bool)
+	sendNAK               func(list []circular.Number)
+	deliver               func(p packet.Packet)
+	onSequenceDiscrepancy func(seq circular.Number)
 }
 
 // NewReceiver takes a ReceiveConfig and returns a new Receiver
@@ -85,6 +96,7 @@ func NewReceiver(config ReceiveConfig) congestion.Receiver {
 		packetList:                  list.New(),
 		dropped:                     map[uint32]struct{}{},
 		maxDropDistance:             config.MaxDropDistance,
+		bufferPackets:               config.BufferPackets,
 
 		periodicACKInterval: config.PeriodicACKInterval,
 		periodicNAKInterval: config.PeriodicNAKInterval,
@@ -93,13 +105,18 @@ func NewReceiver(config ReceiveConfig) congestion.Receiver {
 
 		avgPayloadSize: 1456, //  5.1.2. SRT's Default LiveCC Algorithm
 
-		sendACK: config.OnSendACK,
-		sendNAK: config.OnSendNAK,
-		deliver: config.OnDeliver,
+		sendACK:               config.OnSendACK,
+		sendNAK:               config.OnSendNAK,
+		deliver:               config.OnDeliver,
+		onSequenceDiscrepancy: config.OnSequenceDiscrepancy,
 	}
 
 	if r.maxDropDistance == 0 || r.maxDropDistance >= packet.MAX_SEQUENCENUMBER/2 {
 		r.maxDropDistance = 25600
+	}
+
+	if r.bufferPackets == 0 {
+		r.bufferPackets = defaultBufferPackets
 	}
 
 	if r.sendACK == nil {
@@ -112,6 +129,10 @@ func NewReceiver(config ReceiveConfig) congestion.Receiver {
 
 	if r.deliver == nil {
 		r.deliver = func(p packet.Packet) {}
+	}
+
+	if r.onSequenceDiscrepancy == nil {
+		r.onSequenceDiscrepancy = func(seq circular.Number) {}
 	}
 
 	r.rate.last = 0
@@ -273,6 +294,24 @@ func (r *receiver) push(pkt packet.Packet, dropped bool) {
 
 		r.statistics.PktDrop++
 		r.statistics.ByteDrop += pktLen
+
+		return
+	}
+
+	// As in libsrt, the receive buffer spans bufferPackets sequence numbers, starting with the next packet
+	// to deliver, and one of them always stays free. A packet past its end doesn't fit and is dropped,
+	// before it can move maxSeen or register a loss. Otherwise a peer could make the buffer grow without
+	// bounds, e.g. with a timestamp far in the future that blocks the delivery of all packets behind it.
+	// As in libsrt, the dropped packet isn't counted in any statistic.
+	if sequenceDistance(r.lastDeliveredSequenceNumber, pkt.Header().PacketSequenceNumber) >= r.bufferPackets {
+		if r.packetList.Len() == 0 {
+			// The sequence numbers jumped further than the buffer reaches, which can't be recovered from.
+			// libsrt: "SEQUENCE DISCREPANCY. BREAKING CONNECTION."
+			r.onSequenceDiscrepancy(pkt.Header().PacketSequenceNumber)
+		}
+
+		// libsrt: "No room to store incoming packet"
+		pkt.Decommission()
 
 		return
 	}

@@ -1390,3 +1390,200 @@ func TestRecvPushDroppedNextToSkippedGap(t *testing.T) {
 	require.Equal(t, 0, recv.packetList.Len())
 	require.Equal(t, 0, len(recv.dropped))
 }
+
+// Sequence number bases for the receive buffer tests. The second one makes the buffer wrap around.
+var bufferBases = []uint32{0, packet.MAX_SEQUENCENUMBER - 5}
+
+const bufferTestPackets = 16
+
+const (
+	bufferDue    = 1             // PktTsbpdTime of a packet that is due at the first ACK
+	bufferFuture = 1_000_000_000 // PktTsbpdTime of a packet that is never due in these tests
+)
+
+type bufferRecvLog struct {
+	naks          [][]uint32
+	discrepancies []uint32
+	delivered     []uint32
+}
+
+func mockBufferRecv(base uint32, log *bufferRecvLog) *receiver {
+	return NewReceiver(ReceiveConfig{
+		InitialSequenceNumber: circular.New(base, packet.MAX_SEQUENCENUMBER),
+		PeriodicACKInterval:   10,
+		PeriodicNAKInterval:   20,
+		BufferPackets:         bufferTestPackets,
+		OnSendNAK: func(list []circular.Number) {
+			log.naks = append(log.naks, nakValues(list))
+		},
+		OnDeliver: func(p packet.Packet) {
+			log.delivered = append(log.delivered, p.Header().PacketSequenceNumber.Val())
+		},
+		OnSequenceDiscrepancy: func(seq circular.Number) {
+			log.discrepancies = append(log.discrepancies, seq.Val())
+		},
+	}).(*receiver)
+}
+
+// bufferSeq returns the sequence number i packets after base
+func bufferSeq(base, i uint32) circular.Number {
+	return circular.New(base, packet.MAX_SEQUENCENUMBER).Add(i)
+}
+
+func bufferPacket(base, i uint32, tsbpdTime uint64) packet.Packet {
+	p := packet.NewPacket(nil)
+	p.Header().PacketSequenceNumber = bufferSeq(base, i)
+	p.Header().PktTsbpdTime = tsbpdTime
+	p.SetData([]byte{byte(i)})
+
+	return p
+}
+
+func TestRecvBufferDefaultSize(t *testing.T) {
+	recv := NewReceiver(ReceiveConfig{}).(*receiver)
+	require.Equal(t, uint32(8192), recv.bufferPackets)
+}
+
+func TestRecvBufferFull(t *testing.T) {
+	// A packet with a timestamp far in the future blocks the delivery of all packets behind it. The
+	// buffer holds one packet less than its size and drops the others, the connection stays open.
+	for _, base := range bufferBases {
+		log := bufferRecvLog{}
+		recv := mockBufferRecv(base, &log)
+
+		recv.Push(bufferPacket(base, 0, bufferFuture))
+		for i := uint32(1); i < bufferTestPackets+10; i++ {
+			recv.Push(bufferPacket(base, i, bufferDue))
+		}
+
+		require.Equal(t, bufferTestPackets-1, recv.packetList.Len())
+		require.Equal(t, uint64(bufferTestPackets-1), recv.statistics.PktBuf)
+		require.Equal(t, uint64(bufferTestPackets-1), recv.statistics.ByteBuf)
+		require.Equal(t, uint64(bufferTestPackets+10), recv.statistics.Pkt)
+		require.Equal(t, uint64(0), recv.statistics.PktDrop)
+		require.Equal(t, bufferSeq(base, bufferTestPackets-2), recv.maxSeenSequenceNumber)
+
+		recv.Tick(10)
+
+		require.Equal(t, bufferSeq(base, bufferTestPackets-2), recv.lastACKSequenceNumber)
+		require.Empty(t, log.delivered)
+
+		recv.Push(bufferPacket(base, bufferTestPackets-1, bufferDue))
+
+		require.Equal(t, bufferTestPackets-1, recv.packetList.Len())
+		require.Empty(t, log.naks)
+		require.Empty(t, log.discrepancies)
+	}
+}
+
+func TestRecvBufferFullOfDropped(t *testing.T) {
+	// Packets that can't be decrypted only hold their place, but they are bound by the buffer as well.
+	// Otherwise a peer could make the buffer grow without the key.
+	for _, base := range bufferBases {
+		log := bufferRecvLog{}
+		recv := mockBufferRecv(base, &log)
+
+		for i := uint32(0); i < bufferTestPackets+5; i++ {
+			recv.PushDropped(bufferPacket(base, i, bufferFuture))
+		}
+
+		require.Equal(t, bufferTestPackets-1, recv.packetList.Len())
+		require.Len(t, recv.dropped, bufferTestPackets-1)
+		require.Equal(t, uint64(bufferTestPackets-1), recv.statistics.PktDrop)
+		require.Equal(t, uint64(0), recv.statistics.PktBuf)
+		require.Equal(t, bufferSeq(base, bufferTestPackets-2), recv.maxSeenSequenceNumber)
+
+		// The placeholders take up the buffer for regular packets too
+		recv.Push(bufferPacket(base, bufferTestPackets-1, bufferFuture))
+
+		require.Equal(t, bufferTestPackets-1, recv.packetList.Len())
+		require.Empty(t, log.discrepancies)
+	}
+}
+
+func TestRecvBufferBoundary(t *testing.T) {
+	for _, base := range bufferBases {
+		log := bufferRecvLog{}
+		recv := mockBufferRecv(base, &log)
+
+		// The last slot of the buffer, the gap before it is reported
+		recv.Push(bufferPacket(base, bufferTestPackets-2, bufferFuture))
+
+		require.Equal(t, 1, recv.packetList.Len())
+		require.Equal(t, bufferSeq(base, bufferTestPackets-2), recv.maxSeenSequenceNumber)
+		require.Equal(t, [][]uint32{{bufferSeq(base, 0).Val(), bufferSeq(base, bufferTestPackets-3).Val()}}, log.naks)
+		require.Equal(t, uint64(bufferTestPackets-2), recv.statistics.PktLoss)
+
+		// One past the last slot, it neither moves maxSeen nor registers a loss
+		recv.Push(bufferPacket(base, bufferTestPackets-1, bufferFuture))
+
+		require.Equal(t, 1, recv.packetList.Len())
+		require.Equal(t, bufferSeq(base, bufferTestPackets-2), recv.maxSeenSequenceNumber)
+		require.Len(t, log.naks, 1)
+		require.Equal(t, uint64(bufferTestPackets-2), recv.statistics.PktLoss)
+		require.Empty(t, log.discrepancies)
+	}
+}
+
+func TestRecvBufferSequenceDiscrepancy(t *testing.T) {
+	for _, base := range bufferBases {
+		// A packet past the end of the empty buffer
+		log := bufferRecvLog{}
+		recv := mockBufferRecv(base, &log)
+
+		recv.Push(bufferPacket(base, bufferTestPackets-1, bufferFuture))
+
+		require.Equal(t, []uint32{bufferSeq(base, bufferTestPackets-1).Val()}, log.discrepancies)
+		require.Equal(t, 0, recv.packetList.Len())
+		require.Equal(t, bufferSeq(base, 0).Dec(), recv.maxSeenSequenceNumber)
+		require.Empty(t, log.naks)
+		require.Equal(t, uint64(0), recv.statistics.PktLoss)
+
+		// Not if the buffer holds a packet
+		log = bufferRecvLog{}
+		recv = mockBufferRecv(base, &log)
+
+		recv.Push(bufferPacket(base, 0, bufferFuture))
+		recv.Push(bufferPacket(base, bufferTestPackets, bufferFuture))
+
+		require.Empty(t, log.discrepancies)
+		require.Equal(t, 1, recv.packetList.Len())
+
+		// After all packets are delivered, the buffer starts after the last delivered packet
+		log = bufferRecvLog{}
+		recv = mockBufferRecv(base, &log)
+
+		for i := uint32(0); i < 3; i++ {
+			recv.Push(bufferPacket(base, i, bufferDue))
+		}
+
+		recv.Tick(10)
+
+		require.Len(t, log.delivered, 3)
+		require.Equal(t, 0, recv.packetList.Len())
+
+		recv.Push(bufferPacket(base, 2+bufferTestPackets, bufferFuture))
+
+		require.Equal(t, []uint32{bufferSeq(base, 2+bufferTestPackets).Val()}, log.discrepancies)
+	}
+}
+
+func TestRecvBufferDropRequestDoesNotMoveStart(t *testing.T) {
+	// As in libsrt's live mode, a DROPREQ doesn't touch the buffer. A packet past the end of the empty
+	// buffer is still a sequence discrepancy, even if the ACK moved past the dropped packets.
+	for _, base := range bufferBases {
+		log := bufferRecvLog{}
+		recv := mockBufferRecv(base, &log)
+
+		recv.Drop(bufferSeq(base, 0), bufferSeq(base, 9))
+		recv.Tick(10)
+
+		require.Equal(t, bufferSeq(base, 9), recv.lastACKSequenceNumber)
+		require.Equal(t, bufferSeq(base, 0).Dec(), recv.lastDeliveredSequenceNumber)
+
+		recv.Push(bufferPacket(base, bufferTestPackets, bufferFuture))
+
+		require.Equal(t, []uint32{bufferSeq(base, bufferTestPackets).Val()}, log.discrepancies)
+		require.Equal(t, 0, recv.packetList.Len())
+	}
+}
