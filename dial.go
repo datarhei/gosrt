@@ -340,6 +340,12 @@ func (dl *dialer) handleHandshake(p packet.Packet) {
 	p.Header().DestinationSocketId = 0 // must be 0 for handshake
 
 	if cif.HandshakeType == packet.HSTYPE_INDUCTION {
+		// The first INDUCTION sets dl.version. A duplicate must not replace the
+		// version and the key that the conclusion request already carries.
+		if dl.version != 0 {
+			return
+		}
+
 		if cif.Version < 4 || cif.Version > 5 {
 			dl.connChan <- connResponse{
 				conn: nil,
@@ -387,8 +393,6 @@ func (dl *dialer) handleHandshake(p packet.Packet) {
 
 		// Verify version
 		if cif.Version == 5 {
-			dl.version = 5
-
 			// Verify magic number
 			if cif.ExtensionField != 0x4A17 {
 				dl.connChan <- connResponse{
@@ -438,8 +442,6 @@ func (dl *dialer) handleHandshake(p packet.Packet) {
 				}
 			}
 		} else {
-			dl.version = 4
-
 			cif.EncryptionField = 0
 			cif.ExtensionField = 2
 
@@ -453,12 +455,15 @@ func (dl *dialer) handleHandshake(p packet.Packet) {
 		dl.log("handshake:send:dump", func() string { return p.Dump() })
 		dl.log("handshake:send:cif", func() string { return cif.String() })
 
+		dl.version = cif.Version
+
 		dl.send(p)
 	} else if cif.HandshakeType == packet.HSTYPE_CONCLUSION {
-		if cif.Version < 4 || cif.Version > 5 {
+		// Only accept the version from the INDUCTION, which also set up the crypto context
+		if dl.version == 0 || cif.Version != dl.version {
 			dl.connChan <- connResponse{
 				conn: nil,
-				err:  fmt.Errorf("peer responded with unsupported handshake version (%d)", cif.Version),
+				err:  fmt.Errorf("peer responded with an unexpected CONCLUSION (version %d)", cif.Version),
 			}
 
 			return
@@ -556,7 +561,7 @@ func (dl *dialer) handleHandshake(p packet.Packet) {
 			dl.config.MSS = cif.MaxTransmissionUnitSize
 			dl.config.PayloadSize = dl.config.MSS - SRT_HEADER_SIZE - UDP_HEADER_SIZE
 
-			if dl.config.PayloadSize < MIN_PAYLOAD_SIZE {
+			if dl.config.MSS < MIN_MSS_SIZE { // not PayloadSize, it wraps around below 44
 				dl.sendShutdown(cif.SRTSocketId)
 
 				dl.connChan <- connResponse{

@@ -127,10 +127,10 @@ func newConnRequest(ln *listener, p packet.Packet) *connRequest {
 			return nil
 		}
 
-		// Peer is advertising a too big MSS
-		if cif.MaxTransmissionUnitSize > MAX_MSS_SIZE {
+		// Reject an invalid MSS before subtracting the headers.
+		if cif.MaxTransmissionUnitSize < MIN_MSS_SIZE || cif.MaxTransmissionUnitSize > MAX_MSS_SIZE {
 			cif.HandshakeType = packet.HandshakeType(REJ_ROGUE)
-			ln.log("handshake:recv:error", func() string { return fmt.Sprintf("MTU is too big (%d bytes)", cif.MaxTransmissionUnitSize) })
+			ln.log("handshake:recv:error", func() string { return fmt.Sprintf("invalid MTU (%d bytes)", cif.MaxTransmissionUnitSize) })
 			p.MarshalCIF(cif)
 			ln.log("handshake:send:dump", func() string { return p.Dump() })
 			ln.log("handshake:send:cif", func() string { return cif.String() })
@@ -143,15 +143,6 @@ func newConnRequest(ln *listener, p packet.Packet) *connRequest {
 		if cif.MaxTransmissionUnitSize < config.MSS {
 			config.MSS = cif.MaxTransmissionUnitSize
 			config.PayloadSize = config.MSS - SRT_HEADER_SIZE - UDP_HEADER_SIZE
-
-			if config.PayloadSize < MIN_PAYLOAD_SIZE {
-				cif.HandshakeType = packet.HandshakeType(REJ_ROGUE)
-				ln.log("handshake:recv:error", func() string { return fmt.Sprintf("payload size is too small (%d bytes)", config.PayloadSize) })
-				p.MarshalCIF(cif)
-				ln.log("handshake:send:dump", func() string { return p.Dump() })
-				ln.log("handshake:send:cif", func() string { return cif.String() })
-				ln.send(p)
-			}
 		}
 
 		// We only support HSv4 and HSv5
