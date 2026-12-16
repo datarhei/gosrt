@@ -1,0 +1,274 @@
+package srt
+
+import (
+	"bytes"
+	"errors"
+	"net"
+	"os"
+	"strconv"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/datarhei/gosrt/circular"
+	"github.com/datarhei/gosrt/packet"
+	"github.com/stretchr/testify/require"
+)
+
+// MTUs that leave no room for the minimal payload. A connection with such an MSS can't work, and the
+// sizes derived from it wrap around. With rcvbuf set, an MSS of 28 divides by zero.
+var tooSmallMTUs = []uint32{0, UDP_HEADER_SIZE, MIN_MSS_SIZE - 1}
+
+func mtuTestExtension() *packet.CIFHandshakeExtension {
+	return &packet.CIFHandshakeExtension{
+		SRTVersion: SRT_VERSION,
+		SRTFlags: packet.CIFHandshakeExtensionFlags{
+			TSBPDSND:    true,
+			TSBPDRCV:    true,
+			TLPKTDROP:   true,
+			PERIODICNAK: true,
+			REXMITFLG:   true,
+		},
+		RecvTSBPDDelay: uint16(DefaultConfig().ReceiverLatency.Milliseconds()),
+		SendTSBPDDelay: uint16(DefaultConfig().PeerLatency.Milliseconds()),
+	}
+}
+
+func TestListenRejectsTooSmallMTU(t *testing.T) {
+	for _, mtu := range tooSmallMTUs {
+		t.Run(strconv.FormatUint(uint64(mtu), 10), func(t *testing.T) {
+			handshakeType, accepted := listenWithMTU(t, mtu)
+			require.Equal(t, packet.HandshakeType(REJ_ROGUE), handshakeType)
+			require.False(t, accepted, "connection has been accepted")
+		})
+	}
+}
+
+func TestListenAcceptsMinimalMTU(t *testing.T) {
+	handshakeType, accepted := listenWithMTU(t, MIN_MSS_SIZE)
+	require.Equal(t, packet.HSTYPE_CONCLUSION, handshakeType)
+	require.True(t, accepted, "connection hasn't been accepted")
+}
+
+// listenWithMTU sends a handshake with the given MTU to a listener with rcvbuf set. It returns the
+// type of the listener's answer to the conclusion, and whether a connection has been accepted.
+func listenWithMTU(t *testing.T, mtu uint32) (packet.HandshakeType, bool) {
+	config := DefaultConfig()
+	config.ReceiverBufferSize = 1_000_000
+
+	ln, err := Listen("srt", "127.0.0.1:6003", config)
+	require.NoError(t, err)
+
+	var accepted atomic.Bool
+	listenDone := make(chan struct{})
+
+	go func() {
+		defer close(listenDone)
+		for {
+			conn, _, err := ln.Accept(func(req ConnRequest) ConnType {
+				return SUBSCRIBE
+			})
+			if err != nil {
+				return
+			}
+			if conn != nil {
+				accepted.Store(true)
+				conn.Close()
+			}
+		}
+	}()
+
+	defer func() {
+		ln.Close()
+		<-listenDone
+	}()
+
+	conn, err := net.Dial("udp", "127.0.0.1:6003")
+	require.NoError(t, err)
+	defer conn.Close()
+
+	send := func(p packet.Packet) {
+		var buf bytes.Buffer
+		require.NoError(t, p.Marshal(&buf))
+		_, err := conn.Write(buf.Bytes())
+		require.NoError(t, err)
+	}
+
+	inbuf := make([]byte, MAX_MSS_SIZE)
+	receive := func(timeout time.Duration) (*packet.CIFHandshake, error) {
+		require.NoError(t, conn.SetReadDeadline(time.Now().Add(timeout)))
+		n, err := conn.Read(inbuf)
+		if err != nil {
+			return nil, err
+		}
+		p, err := packet.NewPacketFromData(conn.RemoteAddr(), inbuf[:n])
+		require.NoError(t, err)
+		require.True(t, p.Header().IsControlPacket)
+		require.Equal(t, packet.CTRLTYPE_HANDSHAKE, p.Header().ControlType)
+		cif := &packet.CIFHandshake{}
+		require.NoError(t, p.UnmarshalCIF(cif))
+		return cif, nil
+	}
+
+	// Induction
+	p := packet.NewPacket(conn.RemoteAddr())
+	p.Header().IsControlPacket = true
+	p.Header().ControlType = packet.CTRLTYPE_HANDSHAKE
+	sendcif := &packet.CIFHandshake{
+		IsRequest:                   true,
+		Version:                     4,
+		ExtensionField:              2,
+		InitialPacketSequenceNumber: circular.New(10000, packet.MAX_SEQUENCENUMBER),
+		MaxTransmissionUnitSize:     MAX_MSS_SIZE,
+		MaxFlowWindowSize:           25600,
+		HandshakeType:               packet.HSTYPE_INDUCTION,
+		SRTSocketId:                 55555,
+	}
+	sendcif.PeerIP.FromNetAddr(conn.LocalAddr())
+	p.MarshalCIF(sendcif)
+	send(p)
+
+	recvcif, err := receive(time.Second)
+	require.NoError(t, err)
+
+	// Conclusion with the MTU under test
+	sendcif.Version = 5
+	sendcif.ExtensionField = recvcif.ExtensionField
+	sendcif.HandshakeType = packet.HSTYPE_CONCLUSION
+	sendcif.SynCookie = recvcif.SynCookie
+	sendcif.MaxTransmissionUnitSize = mtu
+	sendcif.HasHS = true
+	sendcif.SRTHS = mtuTestExtension()
+	sendcif.HasSID = true
+	sendcif.StreamId = "foobar"
+	p.MarshalCIF(sendcif)
+	send(p)
+
+	recvcif, err = receive(time.Second)
+	require.NoError(t, err)
+
+	if recvcif.HandshakeType.IsRejection() {
+		// Nothing else follows a rejection
+		_, err := receive(200 * time.Millisecond)
+		require.ErrorIs(t, err, os.ErrDeadlineExceeded)
+	} else {
+		// Accept runs after the answer has been sent
+		require.Eventually(t, accepted.Load, time.Second, 10*time.Millisecond)
+	}
+
+	return recvcif.HandshakeType, accepted.Load()
+}
+
+func TestDialRejectsTooSmallMTU(t *testing.T) {
+	for _, mtu := range tooSmallMTUs {
+		t.Run(strconv.FormatUint(uint64(mtu), 10), func(t *testing.T) {
+			conn, err := dialWithMTU(t, mtu)
+			require.Nil(t, conn)
+			require.ErrorContains(t, err, "effective MSS too small")
+		})
+	}
+}
+
+func TestDialAcceptsMinimalMTU(t *testing.T) {
+	conn, err := dialWithMTU(t, MIN_MSS_SIZE)
+	require.NoError(t, err)
+	require.NotNil(t, conn)
+	conn.Close()
+}
+
+// dialWithMTU dials with rcvbuf set to a fake listener that answers the conclusion with the given MTU.
+func dialWithMTU(t *testing.T, mtu uint32) (Conn, error) {
+	ln, err := net.ListenPacket("udp", "127.0.0.1:6003")
+	require.NoError(t, err)
+	defer ln.Close()
+
+	serverDone := make(chan error, 1)
+
+	go func() {
+		buf := make([]byte, MAX_MSS_SIZE)
+
+		answer := func(addr net.Addr, cif *packet.CIFHandshake, destinationSocketId uint32) error {
+			p := packet.NewPacket(addr)
+			p.Header().IsControlPacket = true
+			p.Header().ControlType = packet.CTRLTYPE_HANDSHAKE
+			p.Header().DestinationSocketId = destinationSocketId
+			cif.PeerIP.FromNetAddr(ln.LocalAddr())
+			p.MarshalCIF(cif)
+
+			var out bytes.Buffer
+			if err := p.Marshal(&out); err != nil {
+				return err
+			}
+
+			_, err := ln.WriteTo(out.Bytes(), addr)
+			return err
+		}
+
+		receive := func() (net.Addr, *packet.CIFHandshake, error) {
+			n, addr, err := ln.ReadFrom(buf)
+			if err != nil {
+				return nil, nil, err
+			}
+			p, err := packet.NewPacketFromData(addr, buf[:n])
+			if err != nil {
+				return nil, nil, err
+			}
+			if !p.Header().IsControlPacket || p.Header().ControlType != packet.CTRLTYPE_HANDSHAKE {
+				return nil, nil, errors.New("expected a handshake")
+			}
+			cif := &packet.CIFHandshake{}
+			return addr, cif, p.UnmarshalCIF(cif)
+		}
+
+		// Induction
+		addr, recvcif, err := receive()
+		if err != nil {
+			serverDone <- err
+			return
+		}
+		callerSocketId := recvcif.SRTSocketId
+
+		err = answer(addr, &packet.CIFHandshake{
+			Version:                     5,
+			ExtensionField:              0x4A17,
+			InitialPacketSequenceNumber: recvcif.InitialPacketSequenceNumber,
+			MaxTransmissionUnitSize:     recvcif.MaxTransmissionUnitSize,
+			MaxFlowWindowSize:           recvcif.MaxFlowWindowSize,
+			HandshakeType:               packet.HSTYPE_INDUCTION,
+			SRTSocketId:                 9876,
+			SynCookie:                   0xdeadbeef,
+		}, callerSocketId)
+		if err != nil {
+			serverDone <- err
+			return
+		}
+
+		// Conclusion, answered with the MTU under test
+		addr, recvcif, err = receive()
+		if err != nil {
+			serverDone <- err
+			return
+		}
+
+		serverDone <- answer(addr, &packet.CIFHandshake{
+			Version:                     5,
+			ExtensionField:              1,
+			InitialPacketSequenceNumber: recvcif.InitialPacketSequenceNumber,
+			MaxTransmissionUnitSize:     mtu,
+			MaxFlowWindowSize:           recvcif.MaxFlowWindowSize,
+			HandshakeType:               packet.HSTYPE_CONCLUSION,
+			SRTSocketId:                 9876,
+			HasHS:                       true,
+			SRTHS:                       mtuTestExtension(),
+		}, callerSocketId)
+	}()
+
+	config := DefaultConfig()
+	config.ConnectionTimeout = 3 * time.Second
+	config.ReceiverBufferSize = 1_000_000
+
+	conn, err := Dial("srt", "127.0.0.1:6003", config)
+	require.NoError(t, <-serverDone)
+
+	return conn, err
+}
