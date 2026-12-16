@@ -20,7 +20,11 @@ const (
 	MIN_PASSPHRASE_SIZE = 10
 	MAX_PASSPHRASE_SIZE = 80
 	MAX_STREAMID_SIZE   = 512
+	MIN_FC_PACKETS      = 32
 	SRT_VERSION         = 0x010401
+
+	// Receive buffer size in packets if ReceiverBufferSize is 0, as libsrt's DEF_BUFFER_SIZE
+	DEFAULT_RCVBUF_PACKETS = 8192
 )
 
 // Config is the configuration for a SRT connection
@@ -41,7 +45,7 @@ type Config struct {
 	// SRTO_ENFORCEDENCRYPTION
 	EnforcedEncryption bool
 
-	// Flow control window size. Packets.
+	// Flow control window size. Packets. At least 32. It also caps ReceiverBufferSize.
 	// SRTO_FC
 	FC uint32
 
@@ -146,7 +150,10 @@ type Config struct {
 	// SRTO_PEERLATENCY
 	PeerLatency time.Duration
 
-	// Receiver buffer size. Bytes.
+	// Receiver buffer size. Bytes. As in libsrt, it's converted to packets of MSS minus the
+	// UDP header size, at least 32, and capped at FC. If 0, the buffer holds DEFAULT_RCVBUF_PACKETS
+	// (8192) packets, as in libsrt, regardless of FC. A packet that doesn't fit into the buffer
+	// is dropped.
 	// SRTO_RCVBUF
 	ReceiverBufferSize uint32
 
@@ -666,6 +673,10 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("config: ConnectionTimeout must be greater than 0")
 	}
 
+	if c.FC < MIN_FC_PACKETS {
+		return fmt.Errorf("config: FC must be at least %d", MIN_FC_PACKETS)
+	}
+
 	if c.GroupConnect {
 		return fmt.Errorf("config: GroupConnect is not supported")
 	}
@@ -762,4 +773,18 @@ func (c *Config) Validate() error {
 	}
 
 	return nil
+}
+
+// receiveBufferPackets returns the size of the receive buffer in packets, as libsrt's
+// RcvBufferSizeOptionToValue. ReceiverBufferSize is converted to packets of MSS minus the
+// UDP header size, at least MIN_FC_PACKETS, and capped at FC. If ReceiverBufferSize is 0, it's
+// DEFAULT_RCVBUF_PACKETS, which libsrt doesn't cap at FC either. The config must be valid.
+func (c *Config) receiveBufferPackets() uint32 {
+	if c.ReceiverBufferSize == 0 {
+		return DEFAULT_RCVBUF_PACKETS
+	}
+
+	packets := max(MIN_FC_PACKETS, c.ReceiverBufferSize/(c.MSS-UDP_HEADER_SIZE))
+
+	return min(packets, c.FC)
 }
