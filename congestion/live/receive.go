@@ -317,7 +317,7 @@ func (r *receiver) push(pkt packet.Packet, dropped bool) {
 		}
 		r.unlose(pkt)
 		// Retransmissions count as sent in order; original late packets were reordered.
-		r.inserted(pkt.Header().RetransmittedPacketFlag)
+		r.inserted(pkt.Header().RetransmittedPacketFlag, pkt.Header().PacketSequenceNumber)
 
 		return
 	} else {
@@ -345,7 +345,7 @@ func (r *receiver) push(pkt packet.Packet, dropped bool) {
 
 	r.packetList.PushBack(pkt)
 
-	r.inserted(true)
+	r.inserted(true, pkt.Header().PacketSequenceNumber)
 }
 
 // markDropped marks a packet in the queue as dropped. As libsrt, it is counted as dropped right away.

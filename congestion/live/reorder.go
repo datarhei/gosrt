@@ -42,9 +42,13 @@ func (r *receiver) registerLoss(from, to circular.Number) {
 	}
 }
 
-// inserted is called after a packet has been added to the buffer. The ranges of missing packets whose TTL
-// expired are reported with a NAK and the TTL of all others is decreased. The caller must hold the lock.
-func (r *receiver) inserted(inOrder bool) {
+// inserted is called after a packet with sequence number seq has been added to the buffer. The ranges of
+// missing packets whose TTL expired are reported with a NAK, and the TTL of the ranges before seq is
+// decreased: the tolerance counts the packets that followed a gap. A late packet doesn't age the gaps
+// after it; with several paths, the packets of the slower path arrive as a run of late packets, and
+// counting them against the gaps they are still to fill would let those expire early.
+// The caller must hold the lock.
+func (r *receiver) inserted(inOrder bool, seq circular.Number) {
 	if len(r.freshLoss) != 0 {
 		list := []circular.Number{}
 
@@ -56,7 +60,9 @@ func (r *receiver) inserted(inOrder bool) {
 		r.freshLoss = append(r.freshLoss[:0], r.freshLoss[i:]...)
 
 		for i := range r.freshLoss {
-			r.freshLoss[i].ttl--
+			if seq.Gt(r.freshLoss[i].to) {
+				r.freshLoss[i].ttl--
+			}
 		}
 
 		if len(list) != 0 {
