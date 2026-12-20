@@ -296,9 +296,18 @@ func checkDropReceiverModel(t *testing.T, initial uint32, operations []byte, tol
 				lastReceived = k
 			}
 		}
+		// gaps still within the reorder tolerance (fresh losses) are not reported yet
+		fresh := func(n circular.Number) bool {
+			for _, l := range r.freshLoss {
+				if !n.Lt(l.from) && !n.Gt(l.to) {
+					return true
+				}
+			}
+			return false
+		}
 		want := make(map[uint32]bool)
 		for k := ack + 1; k < lastReceived; k++ {
-			if !received[k] && !dropped[k] {
+			if !received[k] && !dropped[k] && !fresh(seq(k)) {
 				want[seq(k).Val()] = true
 			}
 		}

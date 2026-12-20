@@ -126,6 +126,33 @@ func (r *receiver) decreaseReorderTolerance() {
 	}
 }
 
+// appendNotFresh appends the ranges of missing (pairs of first, last) to list, minus the ranges of
+// fresh losses, which are reported when their TTL expires. The caller must hold the lock.
+func (r *receiver) appendNotFresh(list, missing []circular.Number) []circular.Number {
+	for i := 0; i+1 < len(missing); i += 2 {
+		first, last := missing[i], missing[i+1]
+		for _, l := range r.freshLoss {
+			if l.to.Lt(first) {
+				continue
+			}
+			if l.from.Gt(last) {
+				break
+			}
+			if l.from.Gt(first) {
+				list = append(list, first, l.from.Dec())
+			}
+			first = l.to.Inc()
+			if first.Gt(last) {
+				break
+			}
+		}
+		if !first.Gt(last) {
+			list = append(list, first, last)
+		}
+	}
+	return list
+}
+
 // removeFreshLoss removes a sequence number from the ranges of missing packets. It returns the TTL
 // the range had, or 0 if the sequence number is not in any range. The caller must hold the lock.
 func (r *receiver) removeFreshLoss(seq circular.Number) int {
