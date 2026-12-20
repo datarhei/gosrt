@@ -36,3 +36,21 @@ func TestPeriodicNAKReportsPartlyFreshGap(t *testing.T) {
 	r.Tick(1_000_000)
 	require.Equal(t, []uint32{1, 2}, naks[len(naks)-1], "the old gap is reported again, the fresh one is not")
 }
+
+func TestLatePacketsDoNotAgeLaterGaps(t *testing.T) {
+	// two paths: the even packets over the fast one, the odd ones over the slow one, late
+	r := reorderDropReceiver(0, 3)
+	var naks [][]uint32
+	r.sendNAK = func(numbers []circular.Number) { naks = append(naks, nakValues(numbers)) }
+	for _, n := range []uint32{0, 2, 4, 6, 8} {
+		r.Push(dropPacket(n))
+	}
+	require.Equal(t, [][]uint32{{1, 1}}, naks, "1 was followed by 3 newer packets")
+	// the late ones fill their gaps but don't age the gaps after them (5, 7)
+	for _, n := range []uint32{3, 1, 5} {
+		r.Push(dropPacket(n))
+	}
+	require.Equal(t, [][]uint32{{1, 1}}, naks, "late packets don't make the later gaps expire")
+	r.Push(dropPacket(7))
+	require.Empty(t, r.freshLoss)
+}

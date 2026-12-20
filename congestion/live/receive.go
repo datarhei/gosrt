@@ -397,7 +397,7 @@ func (r *receiver) push(pkt packet.Packet, dropped bool) {
 		}
 		r.unlose(pkt)
 		// Retransmissions count as sent in order; original late packets were reordered.
-		r.inserted(pkt.Header().RetransmittedPacketFlag)
+		r.inserted(pkt.Header().RetransmittedPacketFlag, pkt.Header().PacketSequenceNumber)
 
 		return
 	} else {
@@ -425,7 +425,7 @@ func (r *receiver) push(pkt packet.Packet, dropped bool) {
 
 	r.packetList.PushBack(pkt)
 
-	r.inserted(true)
+	r.inserted(true, pkt.Header().PacketSequenceNumber)
 }
 
 // belated counts a packet that arrived too late, and updates the moving average of how late belated packets are, as
