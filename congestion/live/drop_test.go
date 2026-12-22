@@ -11,10 +11,13 @@ import (
 
 func dropSeq(n uint32) circular.Number { return circular.New(n, packet.MAX_SEQUENCENUMBER) }
 
+// dropTsbpd is the PktTsbpdTime of every dropPacket, far in the future.
+const dropTsbpd = 1_000_000_000_000
+
 func dropPacket(n uint32) packet.Packet {
 	p := packet.NewPacket(nil)
 	p.Header().PacketSequenceNumber = dropSeq(n)
-	p.Header().PktTsbpdTime = 1_000_000_000_000
+	p.Header().PktTsbpdTime = dropTsbpd
 	p.SetData([]byte{byte(n)})
 	return p
 }

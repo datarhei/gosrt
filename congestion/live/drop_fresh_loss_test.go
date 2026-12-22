@@ -38,12 +38,12 @@ func TestDropFreshLossIntervals(t *testing.T) {
 				seq := func(n uint32) circular.Number { return dropSeq(base).Add(n) }
 				r := dropReceiver(base)
 				for _, s := range tt.input {
-					r.freshLoss = append(r.freshLoss, freshLoss{seq(s.from), seq(s.to), s.ttl})
+					r.freshLoss = append(r.freshLoss, freshLoss{seq(s.from), seq(s.to), s.ttl, 0})
 				}
 				r.dropFreshLoss(seq(tt.first), seq(tt.last))
 				want := make([]freshLoss, 0, len(tt.want))
 				for _, s := range tt.want {
-					want = append(want, freshLoss{seq(s.from), seq(s.to), s.ttl})
+					want = append(want, freshLoss{seq(s.from), seq(s.to), s.ttl, 0})
 				}
 				require.Equal(t, want, append([]freshLoss{}, r.freshLoss...))
 			})
