@@ -1,0 +1,101 @@
+package srt
+
+import (
+	"bytes"
+	"net"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/datarhei/gosrt/circular"
+	"github.com/datarhei/gosrt/packet"
+)
+
+// memLink connects two connections in memory, like a network without delay. Each packet is marshalled and
+// parsed again, as on the wire.
+type memLink struct {
+	client atomic.Pointer[srtConn]
+	server atomic.Pointer[srtConn]
+	cut    atomic.Bool
+}
+
+// Cut drops all packets in both directions from now on, as if the peers can't reach each other anymore.
+func (l *memLink) Cut() {
+	l.cut.Store(true)
+}
+
+// sendTo returns an onSend function that delivers the packets, coming from addr, to the connection that to returns.
+func (l *memLink) sendTo(to func() *srtConn, addr net.Addr) func(p packet.Packet) {
+	return func(p packet.Packet) {
+		var data bytes.Buffer
+		err := p.Marshal(&data)
+
+		// Control packets are not sent again, as in listener.send and dialer.send
+		if p.Header().IsControlPacket {
+			p.Decommission()
+		}
+
+		if err != nil || l.cut.Load() {
+			return
+		}
+
+		// The peer doesn't exist yet while the first connection is created
+		peer := to()
+		if peer == nil {
+			return
+		}
+
+		q, err := packet.NewPacketFromData(addr, data.Bytes())
+		if err != nil {
+			return
+		}
+
+		peer.push(q)
+	}
+}
+
+// newMemPair returns two connections that are connected by a memLink, as they are after a handshake: version 5,
+// the same initial sequence number and a latency of 120ms in both directions. It must be called in a synctest
+// bubble, such that the connections' timers and tickers run on the bubble's clock. Both connections are closed
+// when the test ends.
+func newMemPair(t *testing.T, cfg Config) (*srtConn, *srtConn, *memLink) {
+	t.Helper()
+
+	clientAddr := &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 6001}
+	serverAddr := &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 6002}
+
+	link := &memLink{}
+
+	isn := circular.New(1000, packet.MAX_SEQUENCENUMBER)
+	latency := uint64((120 * time.Millisecond).Microseconds())
+
+	newConn := func(local, remote net.Addr, socketId, peerSocketId uint32, onSend func(packet.Packet)) *srtConn {
+		return newSRTConn(srtConnConfig{
+			version:                     5,
+			localAddr:                   local,
+			remoteAddr:                  remote,
+			config:                      cfg,
+			start:                       time.Now(),
+			socketId:                    socketId,
+			peerSocketId:                peerSocketId,
+			tsbpdDelay:                  latency,
+			peerTsbpdDelay:              latency,
+			initialPacketSequenceNumber: isn,
+			onSend:                      onSend,
+			logger:                      NewLogger(nil),
+		})
+	}
+
+	client := newConn(clientAddr, serverAddr, 1, 2, link.sendTo(link.server.Load, clientAddr))
+	link.client.Store(client)
+
+	server := newConn(serverAddr, clientAddr, 2, 1, link.sendTo(link.client.Load, serverAddr))
+	link.server.Store(server)
+
+	t.Cleanup(func() {
+		client.Close()
+		server.Close()
+	})
+
+	return client, server, link
+}

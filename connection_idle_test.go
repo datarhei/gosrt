@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -57,86 +58,74 @@ func idleTestPair(t *testing.T, cfg Config) (Conn, Conn) {
 }
 
 func TestIdlePeersDeliverDataAfterPeerIdleTimeout(t *testing.T) {
-	cfg := DefaultConfig()
-	cfg.PeerIdleTimeout = 2 * time.Second
-	client, server := idleTestPair(t, cfg)
-	payload := bytes.Repeat([]byte{'x'}, 1316)
-	got := make([]byte, len(payload))
-	result := make(chan error, 1)
-	readDone := make(chan struct{})
-	go func() {
-		defer close(readDone)
-		_, err := io.ReadFull(server, got)
-		result <- err
-	}()
-	t.Cleanup(func() {
-		server.Close()
+	synctest.Test(t, func(t *testing.T) {
+		cfg := DefaultConfig()
+		cfg.PeerIdleTimeout = 2 * time.Second
+		client, server, _ := newMemPair(t, cfg)
+		payload := bytes.Repeat([]byte{'x'}, 1316)
+		got := make([]byte, len(payload))
+		result := make(chan error, 1)
+		go func() {
+			_, err := io.ReadFull(server, got)
+			result <- err
+		}()
+
+		// No application data is sent until after the peer-idle deadline. Control
+		// traffic must retain the healthy session without producing an ACK storm.
+		time.Sleep(3 * time.Second)
+		synctest.Wait()
 		select {
-		case <-readDone:
+		case err := <-result:
+			t.Fatalf("idle peer closed before the next data write: %v", err)
+		default:
+		}
+		for name, conn := range map[string]Conn{"client": client, "server": server} {
+			stats := &Statistics{}
+			conn.Stats(stats)
+			if stats.Accumulated.PktSentACK > 12 {
+				t.Fatalf("%s sent %d ACKs during three idle seconds", name, stats.Accumulated.PktSentACK)
+			}
+		}
+		if n, err := client.Write(payload); err != nil || n != len(payload) {
+			t.Fatalf("write = (%d, %v), want %d bytes", n, err, len(payload))
+		}
+		select {
+		case err := <-result:
+			if err != nil || !bytes.Equal(got, payload) {
+				t.Fatalf("post-idle read = %v, payload matches = %t", err, bytes.Equal(got, payload))
+			}
 		case <-time.After(3 * time.Second):
-			t.Error("server read did not finish")
+			t.Fatal("post-idle data was not delivered")
 		}
 	})
-
-	// No application data is sent until after the peer-idle deadline. Control
-	// traffic must retain the healthy session without producing an ACK storm.
-	idle := time.NewTimer(3 * time.Second)
-	defer idle.Stop()
-	select {
-	case err := <-result:
-		t.Fatalf("idle peer closed before the next data write: %v", err)
-	case <-idle.C:
-	}
-	for name, conn := range map[string]Conn{"client": client, "server": server} {
-		stats := &Statistics{}
-		conn.Stats(stats)
-		if stats.Accumulated.PktSentACK > 12 {
-			t.Fatalf("%s sent %d ACKs during three idle seconds", name, stats.Accumulated.PktSentACK)
-		}
-	}
-	if n, err := client.Write(payload); err != nil || n != len(payload) {
-		t.Fatalf("write = (%d, %v), want %d bytes", n, err, len(payload))
-	}
-	select {
-	case err := <-result:
-		if err != nil || !bytes.Equal(got, payload) {
-			t.Fatalf("post-idle read = %v, payload matches = %t", err, bytes.Equal(got, payload))
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("post-idle data was not delivered")
-	}
 }
 
 func TestIdleControlDoesNotKeepAnUnreachablePeerAlive(t *testing.T) {
-	cfg := DefaultConfig()
-	cfg.PeerIdleTimeout = 2 * time.Second
-	client, server := idleTestPair(t, cfg)
-	// Closing the UDP socket bypasses a graceful SRT shutdown and injects a
-	// peer that can no longer answer any control packet.
-	if err := client.(*dialer).pc.Close(); err != nil {
-		t.Fatal(err)
-	}
-	result := make(chan error, 1)
-	readDone := make(chan struct{})
-	go func() {
-		defer close(readDone)
-		_, err := server.Read(make([]byte, 1))
-		result <- err
-	}()
-	t.Cleanup(func() {
-		server.Close()
+	synctest.Test(t, func(t *testing.T) {
+		cfg := DefaultConfig()
+		cfg.PeerIdleTimeout = 2 * time.Second
+		_, server, link := newMemPair(t, cfg)
+		// Cutting the link bypasses a graceful SRT shutdown and injects a peer
+		// that can no longer answer any control packet.
+		link.Cut()
+		start := time.Now()
+		result := make(chan error, 1)
+		go func() {
+			_, err := server.Read(make([]byte, 1))
+			result <- err
+		}()
+		// The connection must close at its peer-idle deadline: its own outbound
+		// ACKs must not extend it.
 		select {
-		case <-readDone:
-		case <-time.After(3 * time.Second):
-			t.Error("unreachable peer read did not finish")
+		case err := <-result:
+			if !errors.Is(err, io.EOF) {
+				t.Fatalf("unreachable peer read = %v, want EOF", err)
+			}
+			if elapsed := time.Since(start); elapsed > cfg.PeerIdleTimeout+10*time.Millisecond {
+				t.Fatalf("unreachable peer closed after %s, want %s", elapsed, cfg.PeerIdleTimeout)
+			}
+		case <-time.After(cfg.PeerIdleTimeout + time.Second):
+			t.Fatal("outbound ACK refresh extended the unreachable peer deadline")
 		}
 	})
-	select {
-	case err := <-result:
-		if !errors.Is(err, io.EOF) {
-			t.Fatalf("unreachable peer read = %v, want EOF", err)
-		}
-	case <-time.After(cfg.PeerIdleTimeout + time.Second):
-		t.Fatal("outbound ACK refresh extended the unreachable peer deadline")
-	}
 }
