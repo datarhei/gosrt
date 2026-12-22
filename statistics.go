@@ -113,7 +113,7 @@ type StatisticsInstantaneous struct {
 	MbpsRecvRate          float64 // Current receiving bandwidth, in Mbps
 	MbpsLinkCapacity      float64 // Estimated capacity of the network link, in Mbps
 	ByteAvailSendBuf      uint64  // The available space in the sender's buffer, in bytes
-	ByteAvailRecvBuf      uint64  // The available space in the receiver's buffer, in bytes
+	ByteAvailRecvBuf      uint64  // The available space in the receiver's buffer, in bytes. As in libsrt, it's the number of available packets times the MSS
 	MbpsMaxBW             float64 // Transmission bandwidth limit, in Mbps
 	ByteMSS               uint64  // Maximum Segment Size (MSS), in bytes
 	PktSendBuf            uint64  // The number of packets in the sender's buffer that are already scheduled for sending or even possibly sent, but not yet acknowledged
@@ -121,6 +121,7 @@ type StatisticsInstantaneous struct {
 	MsSendBuf             uint64  // The timespan (msec) of packets in the sender's buffer (unacknowledged packets)
 	MsSendTsbPdDelay      uint64  // Timestamp-based Packet Delivery Delay value of the peer
 	PktRecvBuf            uint64  // The number of packets in the receiver's buffer
+	PktRecvBufSize        uint64  // The capacity of the receiver's buffer, in packets (see ReceiverBufferSize)
 	ByteRecvBuf           uint64  // Instantaneous (current) value of pktRcvBuf, expressed in bytes, including payload and all headers (IP, TCP, SRT)
 	MsRecvBuf             uint64  // The timespan (msec) of the packets in the receiver's buffer, from the first to the last one plus one millisecond
 	MsRecvTsbPdDelay      uint64  // Timestamp-based Packet Delivery Delay value set on the socket via SRTO_RCVLATENCY or SRTO_LATENCY
@@ -235,7 +236,7 @@ func (c *srtConn) Stats(s *Statistics) {
 		MbpsRecvRate:          recv.MbpsEstimatedRecvBandwidth,
 		MbpsLinkCapacity:      recv.MbpsEstimatedLinkCapacity,
 		ByteAvailSendBuf:      0, // unlimited
-		ByteAvailRecvBuf:      0, // unlimited
+		ByteAvailRecvBuf:      recv.PktAvailBuf * uint64(c.config.MSS),
 		MbpsMaxBW:             float64(c.config.MaxBW) / 1024 / 1024,
 		ByteMSS:               uint64(c.config.MSS),
 		PktSendBuf:            send.PktBuf,
@@ -243,6 +244,7 @@ func (c *srtConn) Stats(s *Statistics) {
 		MsSendBuf:             send.MsBuf,
 		MsSendTsbPdDelay:      c.peerTsbpdDelay / 1000,
 		PktRecvBuf:            recv.PktBuf,
+		PktRecvBufSize:        recv.PktBufSize,
 		ByteRecvBuf:           recv.ByteBuf,
 		MsRecvBuf:             recv.MsBuf,
 		MsRecvTsbPdDelay:      c.tsbpdDelay / 1000,

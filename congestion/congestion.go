@@ -146,6 +146,11 @@ type ReceiveStats struct {
 	// The total number of DATA packets that have been dropped because they didn't fit into the receive buffer. They are included in PktDrop.
 	PktBufferFull uint64
 
+	// The capacity of the receive buffer in packets, and how many of them are available. As in libsrt, the packets that
+	// have been acknowledged, but not yet delivered, aren't available.
+	PktBufSize  uint64
+	PktAvailBuf uint64
+
 	// instantaneous
 	PktBuf  uint64
 	ByteBuf uint64

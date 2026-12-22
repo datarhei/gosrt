@@ -178,3 +178,29 @@ func TestConnectionBufferFullIsCountedAndLogged(t *testing.T) {
 
 	b.requireOpen(t)
 }
+
+func TestConnectionReceiveBufferStats(t *testing.T) {
+	config := DefaultConfig()
+	config.ReceiverBufferSize = 32 * (config.MSS - UDP_HEADER_SIZE) // 32 packets
+	require.NoError(t, config.Validate())
+
+	b := newBufferTestConn(t, config)
+
+	stats := func() StatisticsInstantaneous {
+		s := &Statistics{}
+		b.c.Stats(s)
+		return s.Instantaneous
+	}
+
+	// One slot always stays free. As in libsrt, the available space is expressed in packets of the MSS.
+	require.Equal(t, uint64(31), stats().PktRecvBufSize)
+	require.Equal(t, uint64(31*config.MSS), stats().ByteAvailRecvBuf)
+
+	// The packet isn't delivered during the test. Once it's acknowledged, it isn't available anymore.
+	b.push(0)
+	require.Eventually(t, func() bool {
+		return stats().ByteAvailRecvBuf == uint64(30*config.MSS)
+	}, time.Second, 10*time.Millisecond)
+	require.Equal(t, uint64(31), stats().PktRecvBufSize)
+	require.Equal(t, uint64(1), stats().PktRecvBuf)
+}

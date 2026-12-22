@@ -159,8 +159,24 @@ func (r *receiver) Stats() congestion.ReceiveStats {
 	r.statistics.PktLossRate = r.rate.pktLossRate
 	r.statistics.PktReorderTolerance = uint64(r.reorderTolerance)
 	r.statistics.MsBuf = r.timespan()
+	r.statistics.PktBufSize = uint64(r.bufferPackets - 1)
+	r.statistics.PktAvailBuf = uint64(r.availableBuffer())
 
 	return r.statistics
+}
+
+// availableBuffer returns how many packets the receive buffer has room for, as libsrt's CRcvBuffer::getAvailSize:
+// its capacity, which is one packet less than its size, minus the packets that have been acknowledged, but not yet
+// delivered. The caller must hold the lock.
+func (r *receiver) availableBuffer() uint32 {
+	capacity := r.bufferPackets - 1
+	acknowledged := sequenceDistance(r.lastDeliveredSequenceNumber, r.lastACKSequenceNumber)
+
+	if acknowledged >= capacity {
+		return 0
+	}
+
+	return capacity - acknowledged
 }
 
 // timespan returns the timespan of the packets in the buffer in milliseconds. As in libsrt, it's the time

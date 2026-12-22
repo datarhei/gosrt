@@ -1589,6 +1589,46 @@ func TestRecvBufferSequenceDiscrepancy(t *testing.T) {
 	}
 }
 
+func TestRecvBufferStats(t *testing.T) {
+	for _, base := range bufferBases {
+		log := bufferRecvLog{}
+		recv := mockBufferRecv(base, &log)
+
+		// One slot always stays free
+		stats := recv.Stats()
+		require.Equal(t, uint64(bufferTestPackets-1), stats.PktBufSize)
+		require.Equal(t, uint64(bufferTestPackets-1), stats.PktAvailBuf)
+
+		// Acknowledged packets that haven't been delivered yet aren't available, as in libsrt
+		for i := uint32(0); i < 5; i++ {
+			recv.Push(bufferPacket(base, i, bufferFuture))
+		}
+		recv.Tick(10)
+
+		require.Equal(t, bufferSeq(base, 4), recv.lastACKSequenceNumber)
+		require.Equal(t, uint64(bufferTestPackets-1-5), recv.Stats().PktAvailBuf)
+
+		// Neither are packets behind a gap, which can't be acknowledged yet, as in libsrt
+		recv.Push(bufferPacket(base, 7, bufferFuture))
+		recv.Tick(20)
+
+		require.Equal(t, bufferSeq(base, 4), recv.lastACKSequenceNumber)
+		require.Equal(t, uint64(bufferTestPackets-1-5), recv.Stats().PktAvailBuf)
+
+		// Delivered packets free their place
+		log = bufferRecvLog{}
+		recv = mockBufferRecv(base, &log)
+
+		for i := uint32(0); i < 3; i++ {
+			recv.Push(bufferPacket(base, i, bufferDue))
+		}
+		recv.Tick(10)
+
+		require.Len(t, log.delivered, 3)
+		require.Equal(t, uint64(bufferTestPackets-1), recv.Stats().PktAvailBuf)
+	}
+}
+
 func TestRecvBufferDropRequestDoesNotMoveStart(t *testing.T) {
 	// As in libsrt's live mode, a DROPREQ doesn't touch the buffer. A packet past the end of the empty
 	// buffer is still a sequence discrepancy, even if the ACK moved past the dropped packets.
