@@ -194,16 +194,15 @@ func Listen(network, address string, config Config) (Listener, error) {
 		return nil, fmt.Errorf("listen: invalid address: %w", err)
 	}
 
+	// An IP address selects the network explicitly, because on macOS "udp" with e.g. 0.0.0.0:6000 listens on
+	// [::]:6000. A host name, or no host at all, is left to ListenPacket with "udp", which resolves the name.
 	if len(ip) != 0 {
-		addr, err := netip.ParseAddr(ip)
-		if err != nil {
-			return nil, fmt.Errorf("listen: invalid address: %w", err)
-		}
-
-		if addr.Is4() {
-			network = "udp4"
-		} else if addr.Is6() {
-			network = "udp6"
+		if addr, err := netip.ParseAddr(ip); err == nil {
+			if addr.Is4() {
+				network = "udp4"
+			} else if addr.Is6() {
+				network = "udp6"
+			}
 		}
 	}
 

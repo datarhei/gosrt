@@ -960,3 +960,33 @@ func TestListenDistinctPeersSameSocketId(t *testing.T) {
 
 	require.Equal(t, 2, <-requests)
 }
+
+func TestListenHostName(t *testing.T) {
+	// A host name is resolved, as before v0.11.0
+	ln, err := Listen("srt", "localhost:6122", DefaultConfig())
+	require.NoError(t, err)
+	defer ln.Close()
+
+	accepted := make(chan Conn, 1)
+	go func() {
+		conn, _, err := ln.Accept(func(req ConnRequest) ConnType { return SUBSCRIBE })
+		if err == nil {
+			accepted <- conn
+		}
+	}()
+
+	conn, err := Dial("srt", ln.Addr().String(), DefaultConfig())
+	require.NoError(t, err)
+	defer conn.Close()
+
+	select {
+	case server := <-accepted:
+		server.Close()
+	case <-time.After(2 * time.Second):
+		require.FailNow(t, "connection hasn't been accepted")
+	}
+
+	// An address without a port is still invalid
+	_, err = Listen("srt", "localhost", DefaultConfig())
+	require.ErrorContains(t, err, "listen: invalid address")
+}

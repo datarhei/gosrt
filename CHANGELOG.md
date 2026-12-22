@@ -29,6 +29,7 @@ Upgrade note: the receive buffer is now bounded, by default to 8192 packets as i
 
 ### Fixed
 
+- `Listen` rejected a host name in the address, e.g. `localhost:6000`, with "listen: invalid address" since v0.11.0. A host name is resolved again.
 - The receive buffer could grow without bounds, e.g. when a packet with a timestamp far in the future blocked the delivery of all packets behind it, until the process ran out of memory (#193).
 - A peer MTU of less than 76 bytes made the derived sizes wrap around, and a listener accepted the connection after it had rejected it (#193).
 - If no data packet arrived around a wrap of the peer's timestamp, e.g. because the peer only sent keepalives, every later packet was timed 71.6 minutes off and was held forever or delivered without any latency (#197).
