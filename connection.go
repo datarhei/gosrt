@@ -156,6 +156,9 @@ type srtConn struct {
 
 	start time.Time
 
+	// now is the clock of the connection's timestamps (see getTimestamp). If nil, it's time.Now. Tests replace it.
+	now func() time.Time
+
 	shutdownOnce sync.Once
 
 	socketId     uint32
@@ -255,6 +258,7 @@ type srtConnConfig struct {
 	remoteAddr                  net.Addr
 	config                      Config
 	start                       time.Time
+	now                         func() time.Time // optional, defaults to time.Now
 	socketId                    uint32
 	peerSocketId                uint32
 	tsbpdTimeBase               uint64 // microseconds
@@ -276,6 +280,7 @@ func newSRTConn(config srtConnConfig) *srtConn {
 		remoteAddr:                  config.remoteAddr,
 		config:                      config.config,
 		start:                       config.start,
+		now:                         config.now,
 		socketId:                    config.socketId,
 		peerSocketId:                config.peerSocketId,
 		tsbpdTimeBase:               config.tsbpdTimeBase,
@@ -623,7 +628,11 @@ func (c *srtConn) push(p packet.Packet) {
 
 // getTimestamp returns the elapsed time since the start of the connection in microseconds.
 func (c *srtConn) getTimestamp() uint64 {
-	return uint64(time.Since(c.start).Microseconds())
+	if c.now == nil {
+		return uint64(time.Since(c.start).Microseconds())
+	}
+
+	return uint64(c.now().Sub(c.start).Microseconds())
 }
 
 // getTimestampForPacket returns the elapsed time since the start of the connection in

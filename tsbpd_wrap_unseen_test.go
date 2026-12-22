@@ -2,6 +2,7 @@ package srt
 
 import (
 	"net"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -9,6 +10,24 @@ import (
 	"github.com/datarhei/gosrt/packet"
 	"github.com/stretchr/testify/require"
 )
+
+// fakeClock is a clock for the timestamps of a connection (srtConnConfig.now) that only moves when it's advanced.
+type fakeClock struct {
+	base   time.Time
+	offset atomic.Int64 // nanoseconds
+}
+
+func newFakeClock() *fakeClock {
+	return &fakeClock{base: time.Now()}
+}
+
+func (f *fakeClock) Now() time.Time {
+	return f.base.Add(time.Duration(f.offset.Load()))
+}
+
+func (f *fakeClock) Advance(d time.Duration) {
+	f.offset.Add(int64(d))
+}
 
 // TestTSBPDWrapUnseen: the wrap of the peer's timestamp (32 bits of microseconds, every 71.6 minutes) is tracked with the
 // data packets alone: a packet stamped in the last 30 s before the wrap starts the wrapping period, one stamped 30 to 60 s
@@ -24,12 +43,8 @@ import (
 // the connection started (the measured sender) has a negative clock offset here, the packet's time falls below zero and
 // reads, unsigned, as never due: held. A peer whose clock started with the connection (every sender up 71.6 minutes) has
 // an offset near zero, and the packet reads as long due: delivered at once, with no latency buffer left to recover a
-// lost packet in. Both silences are walked for both peers, in real time, side by side (~63 s).
+// lost packet in. Both silences are walked for both peers, on a clock that the test advances.
 func TestTSBPDWrapUnseen(t *testing.T) {
-	if testing.Short() {
-		t.Skip("walks 63 s of the peer's clock in real time")
-	}
-
 	const tsRange = uint64(packet.MAX_TIMESTAMP) + 1
 
 	for _, tc := range []struct {
@@ -47,11 +62,11 @@ func TestTSBPDWrapUnseen(t *testing.T) {
 		{"no data packet 30 to 60 s after the wrap, a connection up 71 minutes", true, 1 * time.Second, 3 * time.Second, 63 * time.Second},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			start := time.Now()
+			clock := newFakeClock()
+			start := clock.Now()
+			elapsed := func() time.Duration { return clock.Now().Sub(start) }
 			p0 := tsRange - uint64(tc.lead.Microseconds())
-			peerTS := func() uint32 { return uint32((p0 + uint64(time.Since(start).Microseconds())) % tsRange) }
+			peerTS := func() uint32 { return uint32((p0 + uint64(elapsed().Microseconds())) % tsRange) }
 
 			// The connection's own start: now, or as long ago as the peer's clock reads (the two clocks side by side).
 			connStart := start
@@ -68,6 +83,7 @@ func TestTSBPDWrapUnseen(t *testing.T) {
 				remoteAddr:                  addr,
 				config:                      DefaultConfig(),
 				start:                       connStart,
+				now:                         clock.Now,
 				socketId:                    1,
 				peerSocketId:                2,
 				tsbpdTimeBase:               0,
@@ -101,13 +117,13 @@ func TestTSBPDWrapUnseen(t *testing.T) {
 				return time.Duration(int64(due)-int64(now)) * time.Microsecond
 			}
 
-			for time.Since(start) < tc.dataUntil {
-				require.InDelta(t, 120*time.Millisecond, margin(), float64(10*time.Millisecond), "data before the silence")
-				time.Sleep(10 * time.Millisecond)
+			for elapsed() < tc.dataUntil {
+				require.Equal(t, 120*time.Millisecond, margin(), "data before the silence")
+				clock.Advance(10 * time.Millisecond)
 			}
 
 			// The silence: the peer keeps the connection and sends no data packet.
-			time.Sleep(tc.dataAgain - time.Since(start))
+			clock.Advance(tc.dataAgain - elapsed())
 
 			due, now := send()
 			first := time.Duration(int64(due)-int64(now)) * time.Microsecond
@@ -119,21 +135,21 @@ func TestTSBPDWrapUnseen(t *testing.T) {
 			}
 			t.Logf("the first data packet after the silence, stamped %d us after the wrap, is timed %v from its arrival (%s); wraps carried: %d",
 				peerTS(), first.Round(time.Millisecond), reads, c.tsbpdTimeBaseOffset/tsRange)
-			require.InDelta(t, 120*time.Millisecond, first, float64(10*time.Millisecond), "the first data packet after the silence")
+			require.Equal(t, 120*time.Millisecond, first, "the first data packet after the silence")
 			require.False(t, c.tsbpdWrapPeriod, "the wrapping period is over")
 			require.Equal(t, tsRange, c.tsbpdTimeBaseOffset, "the wrap is carried once")
 
 			for i := 0; i < 20; i++ {
-				time.Sleep(10 * time.Millisecond)
-				require.InDelta(t, 120*time.Millisecond, margin(), float64(10*time.Millisecond), "data after the silence")
+				clock.Advance(10 * time.Millisecond)
+				require.Equal(t, 120*time.Millisecond, margin(), "data after the silence")
 			}
 			require.Equal(t, tsRange, c.tsbpdTimeBaseOffset, "the wrap is carried once")
 		})
 	}
 }
 
-// TestTSBPDWrapUnseenByState: the cases a walk in real time cannot reach (they take one or two whole ranges of the
-// timestamp, 71.6 minutes each), read from the state such a connection is in at its next data packet. The peer's clock
+// TestTSBPDWrapUnseenByState: the cases that would take a walk through one or two whole ranges of the timestamp
+// (71.6 minutes each), read from the state such a connection is in at its next data packet. The peer's clock
 // started with the connection (offset 0), and the packet is stamped with the connection's own age.
 func TestTSBPDWrapUnseenByState(t *testing.T) {
 	const tsRange = uint64(packet.MAX_TIMESTAMP) + 1
@@ -162,7 +178,8 @@ func TestTSBPDWrapUnseenByState(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			addr, _ := net.ResolveUDPAddr("udp", "127.0.0.1:6000")
-			start := time.Now().Add(-time.Duration(tc.age) * time.Microsecond)
+			clock := newFakeClock()
+			start := clock.Now().Add(-time.Duration(tc.age) * time.Microsecond)
 
 			c := newSRTConn(srtConnConfig{
 				version:                     5,
@@ -171,6 +188,7 @@ func TestTSBPDWrapUnseenByState(t *testing.T) {
 				remoteAddr:                  addr,
 				config:                      DefaultConfig(),
 				start:                       start,
+				now:                         clock.Now,
 				socketId:                    1,
 				peerSocketId:                2,
 				tsbpdTimeBase:               0,
@@ -193,7 +211,7 @@ func TestTSBPDWrapUnseenByState(t *testing.T) {
 			p := packet.NewPacket(addr)
 			p.Header().PacketSequenceNumber = circular.New(0, packet.MAX_SEQUENCENUMBER)
 			p.Header().MessageNumber = 1
-			p.Header().Timestamp = uint32((uint64(time.Since(start).Microseconds()) - tc.lag) % tsRange)
+			p.Header().Timestamp = uint32((uint64(clock.Now().Sub(start).Microseconds()) - tc.lag) % tsRange)
 
 			c.handlePacket(p)
 
@@ -201,7 +219,7 @@ func TestTSBPDWrapUnseenByState(t *testing.T) {
 			wait := time.Duration(int64(p.Header().PktTsbpdTime)-int64(now)) * time.Microsecond
 			t.Logf("the packet is timed %v from its arrival; wraps carried: %d; the wrapping period on: %v",
 				wait.Round(time.Millisecond), c.tsbpdTimeBaseOffset/tsRange, c.tsbpdWrapPeriod)
-			require.InDelta(t, 120*time.Millisecond, wait, float64(10*time.Millisecond), "the packet's delivery")
+			require.Equal(t, 120*time.Millisecond, wait, "the packet's delivery")
 			require.Equal(t, tc.wantOffset, c.tsbpdTimeBaseOffset, "the wraps carried")
 			require.Equal(t, tc.wantPeriod, c.tsbpdWrapPeriod, "the wrapping period")
 		})
