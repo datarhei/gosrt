@@ -69,6 +69,10 @@ type connRequest struct {
 	crypto          crypto.Crypto
 	passphrase      string
 	rejectionReason RejectionReason
+
+	// The size of the receive buffer in packets. As in libsrt, it's derived from the configured MSS, before the
+	// MSS is negotiated, such that it matches the flow window that is announced in the handshake.
+	recvBufferPackets uint32
 }
 
 func newConnRequest(ln *listener, p packet.Packet) *connRequest {
@@ -96,6 +100,7 @@ func newConnRequest(ln *listener, p packet.Packet) *connRequest {
 
 	// Create a copy of the configuration for the connection
 	config := ln.config
+	recvBufferPackets := config.receiveBufferPackets()
 
 	if cif.HandshakeType == packet.HSTYPE_INDUCTION {
 		// cif
@@ -282,6 +287,8 @@ func newConnRequest(ln *listener, p packet.Packet) *connRequest {
 			timestamp:    p.Header().Timestamp,
 			config:       config,
 			handshake:    cif,
+
+			recvBufferPackets: recvBufferPackets,
 		}
 
 		if cif.SRTKM != nil {
@@ -476,6 +483,7 @@ func (req *connRequest) Accept() (Conn, error) {
 		tsbpdDelay:                  uint64(recvTsbpdDelay) * 1000,
 		peerTsbpdDelay:              uint64(sendTsbpdDelay) * 1000,
 		peerFlowWindow:              req.handshake.MaxFlowWindowSize, // the caller's, the response gets ours below
+		recvBufferPackets:           req.recvBufferPackets,
 		initialPacketSequenceNumber: req.handshake.InitialPacketSequenceNumber,
 		crypto:                      req.crypto,
 		keyBaseEncryption:           packet.EvenKeyEncrypted,
@@ -490,7 +498,7 @@ func (req *connRequest) Accept() (Conn, error) {
 	req.handshake.SynCookie = 0
 
 	// Announce our own flow window, not the one of the caller
-	req.handshake.MaxFlowWindowSize = req.config.flightCapacity()
+	req.handshake.MaxFlowWindowSize = min(req.recvBufferPackets, req.config.FC)
 
 	if req.handshake.Version == 5 {
 		//  3.2.1.1.1.  Handshake Extension Message Flags

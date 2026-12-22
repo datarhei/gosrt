@@ -276,6 +276,7 @@ type srtConnConfig struct {
 	tsbpdDelay                  uint64 // microseconds
 	peerTsbpdDelay              uint64 // microseconds
 	peerFlowWindow              uint32 // packets, the flow window the peer announced in the handshake; zero means unlimited
+	recvBufferPackets           uint32 // packets, the size of the receive buffer; zero means it's derived from the config
 	initialPacketSequenceNumber circular.Number
 	crypto                      crypto.Crypto
 	keyBaseEncryption           packet.PacketEncryption
@@ -369,7 +370,12 @@ func newSRTConn(config srtConnConfig) *srtConn {
 
 	c.tick = 10 * time.Millisecond
 
-	c.recvBufferPackets = c.config.receiveBufferPackets()
+	// The size of the receive buffer is derived from the configured MSS, not from the negotiated one, see
+	// recvBufferPackets in srtConnConfig.
+	c.recvBufferPackets = config.recvBufferPackets
+	if c.recvBufferPackets == 0 {
+		c.recvBufferPackets = c.config.receiveBufferPackets()
+	}
 
 	// 4.8.1.  Packet Acknowledgement (ACKs, ACKACKs) -> periodicACK = 10 milliseconds
 	// 4.8.2.  Packet Retransmission (NAKs) -> periodicNAK at least 20 milliseconds

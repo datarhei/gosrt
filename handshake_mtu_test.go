@@ -272,3 +272,62 @@ func dialWithMTU(t *testing.T, mtu uint32) (Conn, error) {
 
 	return conn, err
 }
+
+func TestDialReceiveBufferUsesConfiguredMSS(t *testing.T) {
+	// The listener answers with a smaller MTU. As in libsrt, the receive buffer is derived from the configured
+	// MSS, such that it matches the flow window that has been announced in the handshake.
+	conn, err := dialWithMTU(t, 1000)
+	require.NoError(t, err)
+	defer conn.Close()
+
+	s := &Statistics{}
+	conn.Stats(s)
+	require.Equal(t, uint64(1000), s.Instantaneous.ByteMSS)
+	require.Equal(t, uint64(1_000_000/1472-1), s.Instantaneous.PktRecvBufSize)
+}
+
+func TestListenReceiveBufferUsesConfiguredMSS(t *testing.T) {
+	config := DefaultConfig()
+	config.ReceiverBufferSize = 1_000_000
+	config.Logger = NewLogger([]string{"handshake:send:cif"})
+
+	ln, err := Listen("srt", "127.0.0.1:6003", config)
+	require.NoError(t, err)
+	defer ln.Close()
+
+	accepted := make(chan Conn, 1)
+	go func() {
+		conn, _, err := ln.Accept(func(req ConnRequest) ConnType { return SUBSCRIBE })
+		if err == nil {
+			accepted <- conn
+		}
+	}()
+
+	// The caller has a smaller MSS, the listener takes it over
+	dialConfig := DefaultConfig()
+	dialConfig.MSS = 1000
+	dialConfig.PayloadSize = dialConfig.MSS - SRT_HEADER_SIZE - UDP_HEADER_SIZE
+
+	conn, err := Dial("srt", "127.0.0.1:6003", dialConfig)
+	require.NoError(t, err)
+	defer conn.Close()
+
+	var server Conn
+	select {
+	case server = <-accepted:
+	case <-time.After(2 * time.Second):
+		require.FailNow(t, "connection hasn't been accepted")
+	}
+	defer server.Close()
+
+	// As in libsrt, the receive buffer is derived from the configured MSS
+	s := &Statistics{}
+	server.Stats(s)
+	require.Equal(t, uint64(1000), s.Instantaneous.ByteMSS)
+	require.Equal(t, uint64(1_000_000/1472-1), s.Instantaneous.PktRecvBufSize)
+
+	// and it matches the flow window that has been announced in the handshake
+	windows := handshakeFlowWindows(config.Logger)
+	require.NotEmpty(t, windows)
+	require.Equal(t, uint32(1_000_000/1472), windows[len(windows)-1])
+}

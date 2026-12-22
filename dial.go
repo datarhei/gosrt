@@ -36,6 +36,10 @@ type dialer struct {
 	socketId                    uint32
 	initialPacketSequenceNumber circular.Number
 
+	// The size of the receive buffer in packets. As in libsrt, it's derived from the configured MSS, before the
+	// MSS is negotiated, such that it matches the flow window that is announced in the handshake.
+	recvBufferPackets uint32
+
 	crypto crypto.Crypto
 
 	conn     *srtConn
@@ -150,6 +154,8 @@ func DialWithContext(ctx context.Context, network, address string, config Config
 		return nil, err
 	}
 	dl.initialPacketSequenceNumber = circular.New(seqNum&packet.MAX_SEQUENCENUMBER, packet.MAX_SEQUENCENUMBER)
+
+	dl.recvBufferPackets = dl.config.receiveBufferPackets()
 
 	go func() {
 		buffer := make([]byte, MAX_MSS_SIZE) // MTU size
@@ -353,7 +359,7 @@ func (dl *dialer) handleHandshake(p packet.Packet) {
 		cif.HandshakeType = packet.HSTYPE_CONCLUSION
 		cif.InitialPacketSequenceNumber = dl.initialPacketSequenceNumber
 		cif.MaxTransmissionUnitSize = dl.config.MSS // MTU size
-		cif.MaxFlowWindowSize = dl.config.flightCapacity()
+		cif.MaxFlowWindowSize = min(dl.recvBufferPackets, dl.config.FC)
 		cif.SRTSocketId = dl.socketId
 		cif.PeerIP.FromNetAddr(dl.localAddr)
 
@@ -583,6 +589,7 @@ func (dl *dialer) handleHandshake(p packet.Packet) {
 			tsbpdDelay:                  uint64(recvTsbpdDelay) * 1000,
 			peerTsbpdDelay:              uint64(sendTsbpdDelay) * 1000,
 			peerFlowWindow:              cif.MaxFlowWindowSize,
+			recvBufferPackets:           dl.recvBufferPackets,
 			initialPacketSequenceNumber: cif.InitialPacketSequenceNumber,
 			crypto:                      dl.crypto,
 			keyBaseEncryption:           packet.EvenKeyEncrypted,
@@ -632,7 +639,7 @@ func (dl *dialer) sendInduction() {
 		ExtensionField:              2,
 		InitialPacketSequenceNumber: circular.New(0, packet.MAX_SEQUENCENUMBER),
 		MaxTransmissionUnitSize:     dl.config.MSS, // MTU size
-		MaxFlowWindowSize:           dl.config.flightCapacity(),
+		MaxFlowWindowSize:           min(dl.recvBufferPackets, dl.config.FC),
 		HandshakeType:               packet.HSTYPE_INDUCTION,
 		SRTSocketId:                 dl.socketId,
 		SynCookie:                   0,
