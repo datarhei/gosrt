@@ -103,6 +103,10 @@ func (p *LossyProxy) Stop() {
 	}
 }
 
+// fecTestIdleGap is how long the server waits for more data in the FEC benefit tests before it's done. It covers the
+// latency, the proxy's delay in both directions, and a retransmission.
+const fecTestIdleGap = 500 * time.Millisecond
+
 func TestFECBenefitWithoutFECDropsPackets(t *testing.T) {
 	// Start lossy proxy
 	proxy := &LossyProxy{
@@ -143,6 +147,9 @@ func TestFECBenefitWithoutFECDropsPackets(t *testing.T) {
 			if err != nil {
 				break
 			}
+
+			// Done when no more data arrives, without depending on the client's SHUTDOWN, which the proxy may drop
+			conn.SetReadDeadline(time.Now().Add(fecTestIdleGap))
 		}
 
 		var stats Statistics
@@ -166,10 +173,9 @@ func TestFECBenefitWithoutFECDropsPackets(t *testing.T) {
 		time.Sleep(5 * time.Millisecond) // send rate
 	}
 
-	time.Sleep(1 * time.Second) // wait to clear
-	conn.Close()
-
+	// Wait until the server received everything that arrives, then close
 	wg.Wait()
+	conn.Close()
 
 	require.NotNil(t, serverStats)
 
@@ -229,6 +235,9 @@ func TestFECBenefitWithFECReconstructsPackets(t *testing.T) {
 				receivedCount++
 				fmt.Printf("Recv Pkt len=%d\n", n)
 			}
+
+			// Done when no more data arrives, without depending on the client's SHUTDOWN, which the proxy may drop
+			conn.SetReadDeadline(time.Now().Add(fecTestIdleGap))
 		}
 
 		var stats Statistics
@@ -257,10 +266,9 @@ func TestFECBenefitWithFECReconstructsPackets(t *testing.T) {
 		time.Sleep(5 * time.Millisecond) // send rate
 	}
 
-	time.Sleep(1 * time.Second) // wait to clear
-	conn.Close()
-
+	// Wait until the server received everything that arrives, then close
 	wg.Wait()
+	conn.Close()
 
 	require.NotNil(t, serverStats)
 
