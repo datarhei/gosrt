@@ -43,6 +43,7 @@ func TestMarshalUnmarshal(t *testing.T) {
 		KMRefreshRate:         42,
 		Latency:               42 * time.Second,
 		LossMaxTTL:            42,
+		LossMaxTTLFixed:       true,
 		MaxBW:                 42,
 		MessageAPI:            true,
 		MinInputBW:            42,
