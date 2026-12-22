@@ -51,6 +51,7 @@ type receiver struct {
 	periodicACKInterval uint64 // config
 	periodicNAKInterval uint64 // config
 	maxReorderTolerance uint32 // config, packets
+	rtt                 uint64 // microseconds, smoothed round-trip time
 
 	reorderTolerance uint32 // packets, current reorder tolerance
 	fixedTolerance   bool   // config: the tolerance doesn't decay
@@ -102,6 +103,7 @@ func NewReceiver(config ReceiveConfig) congestion.Receiver {
 
 		periodicACKInterval: config.PeriodicACKInterval,
 		periodicNAKInterval: config.PeriodicNAKInterval,
+		rtt:                 100_000, // as the connection's initial RTT
 		maxReorderTolerance: config.ReorderTolerance,
 		reorderTolerance:    config.ReorderTolerance,
 		fixedTolerance:      config.FixedReorderTolerance,
@@ -397,7 +399,11 @@ func (r *receiver) push(pkt packet.Packet, dropped bool) {
 	} else {
 		// Too far ahead, there are some missing sequence numbers. The NAK is sent immediately or,
 		// with a reorder tolerance (SRTO_LOSSMAXTTL), after that many more packets arrived.
-		r.registerLoss(r.maxSeenSequenceNumber.Inc(), pkt.Header().PacketSequenceNumber.Dec())
+		deadline := pkt.Header().PktTsbpdTime
+		if last := r.packetList.Back(); last != nil {
+			deadline = last.Value.(packet.Packet).Header().PktTsbpdTime
+		}
+		r.registerLoss(r.maxSeenSequenceNumber.Inc(), pkt.Header().PacketSequenceNumber.Dec(), deadline)
 
 		// The distance is one more than the actual lost packets
 		len := uint64(pkt.Header().PacketSequenceNumber.Distance(r.maxSeenSequenceNumber)) - 1
@@ -534,6 +540,10 @@ func (r *receiver) Tick(now uint64) {
 		r.sendACK(sequenceNumber, lite)
 	}
 
+	r.lock.Lock()
+	r.expireFreshLoss(now)
+	r.lock.Unlock()
+
 	if list := r.periodicNAK(now); len(list) != 0 {
 		r.sendNAK(list)
 	}
@@ -606,6 +616,13 @@ func (r *receiver) Tick(now uint64) {
 		r.rate.last = now
 	}
 	r.lock.Unlock()
+}
+
+func (r *receiver) SetRTT(rtt uint64) {
+	r.lock.Lock()
+	defer r.lock.Unlock()
+
+	r.rtt = rtt
 }
 
 func (r *receiver) SetNAKInterval(nakInterval uint64) {

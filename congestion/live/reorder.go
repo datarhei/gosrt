@@ -15,16 +15,19 @@ import (
 // leaves them untouched until the tolerance increases again, and then it may send a NAK for packets that already
 // arrived or were dropped in the meantime.
 
-// freshLoss is a range of missing packets that is reported with a NAK after ttl more packets arrived.
+// freshLoss is a range of missing packets that is reported with a NAK after ttl more packets arrived, or
+// earlier if a retransmission requested later wouldn't arrive before deadline.
 type freshLoss struct {
-	from circular.Number
-	to   circular.Number
-	ttl  int
+	from     circular.Number
+	to       circular.Number
+	ttl      int
+	deadline uint64 // PktTsbpdTime of the last packet before the range, 0 = none
 }
 
 // registerLoss registers a range of missing packets. If there's no reorder tolerance, a NAK is sent immediately.
-// The caller must hold the lock.
-func (r *receiver) registerLoss(from, to circular.Number) {
+// deadline is the PktTsbpdTime of the last packet before the range (0 = unknown); the missing packets are due
+// no later than the packet after it. The caller must hold the lock.
+func (r *receiver) registerLoss(from, to circular.Number, deadline uint64) {
 	missing := r.appendMissing(nil, from, to)
 	if r.reorderTolerance == 0 {
 		if len(missing) != 0 {
@@ -35,9 +38,10 @@ func (r *receiver) registerLoss(from, to circular.Number) {
 
 	for i := 0; i < len(missing); i += 2 {
 		r.freshLoss = append(r.freshLoss, freshLoss{
-			from: missing[i],
-			to:   missing[i+1],
-			ttl:  int(r.reorderTolerance),
+			from:     missing[i],
+			to:       missing[i+1],
+			ttl:      int(r.reorderTolerance),
+			deadline: deadline,
 		})
 	}
 }
@@ -71,6 +75,43 @@ func (r *receiver) inserted(inOrder bool) {
 			r.consecOrdered = 0
 			r.decreaseReorderTolerance()
 		}
+	}
+}
+
+// lossRetransmitMargin is added to the RTT for the time a retransmission needs, in microseconds.
+const lossRetransmitMargin = 20_000
+
+// expireFreshLoss reports the ranges of missing packets that can't wait for the reorder tolerance anymore:
+// a retransmission requested any later wouldn't arrive before the packets are due. The tolerance counts
+// packets, so at a low packet rate it can take longer than the latency. A retransmission needs a round
+// trip; a margin covers the tick and the sender. If even half of that isn't left, a retransmission can't
+// make it anyway; such a range is left to the tolerance, so that an original that is still on its way
+// doesn't trigger a useless retransmission.
+//
+// The smoothed RTT is used, not RTT + 4*RTTVar as for the NAK interval: on paths with a large RTT
+// variance (e.g. cellular), that would report gaps far too early, and originals that arrive in time
+// would be retransmitted anyway. The caller must hold the lock.
+func (r *receiver) expireFreshLoss(now uint64) {
+	if len(r.freshLoss) == 0 {
+		return
+	}
+
+	reserve := r.rtt + lossRetransmitMargin
+	list := []circular.Number{}
+	kept := r.freshLoss[:0]
+	for _, l := range r.freshLoss {
+		if l.deadline > now {
+			if left := l.deadline - now; left <= reserve && left >= reserve/2 {
+				list = append(list, l.from, l.to)
+				continue
+			}
+		}
+		kept = append(kept, l)
+	}
+	r.freshLoss = kept
+
+	if len(list) != 0 {
+		r.sendNAK(list)
 	}
 }
 
@@ -147,11 +188,8 @@ func (r *receiver) removeFreshLoss(seq circular.Number) int {
 			l.to = seq.Dec()
 		default:
 			// Split the range
-			upper := freshLoss{
-				from: seq.Inc(),
-				to:   l.to,
-				ttl:  l.ttl,
-			}
+			upper := *l
+			upper.from = seq.Inc()
 			l.to = seq.Dec()
 
 			r.freshLoss = append(r.freshLoss[:i+1], append([]freshLoss{upper}, r.freshLoss[i+1:]...)...)
@@ -198,10 +236,14 @@ func (r *receiver) dropFreshLoss(first, last circular.Number) {
 			continue
 		}
 		if loss.from.Lt(first) {
-			kept = append(kept, freshLoss{from: loss.from, to: first.Dec(), ttl: loss.ttl})
+			lower := loss
+			lower.to = first.Dec()
+			kept = append(kept, lower)
 		}
 		if loss.to.Gt(last) {
-			kept = append(kept, freshLoss{from: last.Inc(), to: loss.to, ttl: loss.ttl})
+			upper := loss
+			upper.from = last.Inc()
+			kept = append(kept, upper)
 		}
 	}
 	r.freshLoss = kept

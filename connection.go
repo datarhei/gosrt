@@ -1275,6 +1275,7 @@ func (c *srtConn) handleACKACK(p packet.Packet) {
 	c.ackLock.Unlock()
 
 	c.recv.SetNAKInterval(uint64(c.rtt.NAKInterval()))
+	c.recv.SetRTT(uint64(c.rtt.RTT()))
 }
 
 // recalculateRTT recalculates the RTT based on a full ACK exchange
