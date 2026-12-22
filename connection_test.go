@@ -1,14 +1,12 @@
 package srt
 
 import (
-	"bytes"
 	"fmt"
 	"io"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/datarhei/gosrt/packet"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -81,7 +79,7 @@ func TestEncryption(t *testing.T) {
 	readerConnected := make(chan struct{})
 	readerDone := make(chan struct{})
 
-	dataReader1 := bytes.Buffer{}
+	dataReader1 := newRecvBuffer(len(message))
 
 	go func() {
 		defer close(readerDone)
@@ -136,7 +134,8 @@ func TestEncryption(t *testing.T) {
 		}
 		assert.Equal(t, 12, n)
 
-		time.Sleep(3 * time.Second)
+		// Close as soon as the reader has all the data, the connection's buffers are flushed on close
+		waitOrFail(t, dataReader1.Done(), 5*time.Second, "the reader didn't receive all the data")
 
 		err = conn.Close()
 		assert.NoError(t, err)
@@ -220,7 +219,7 @@ func TestEncryptionRetransmit(t *testing.T) {
 	readerConnected := make(chan struct{})
 	readerDone := make(chan struct{})
 
-	dataReader1 := bytes.Buffer{}
+	dataReader1 := newRecvBuffer(5 * len(message))
 
 	go func() {
 		defer close(readerDone)
@@ -255,6 +254,15 @@ func TestEncryptionRetransmit(t *testing.T) {
 
 	<-readerConnected
 
+	// The writer publishes through a proxy that drops every 2nd original data packet, such that they have to be
+	// retransmitted. It's stopped at the end of the test, such that the writer's SHUTDOWN still passes it.
+	proxy := &LossyProxy{
+		dropRate:             2,
+		dropOriginalDataOnly: true,
+	}
+	require.NoError(t, proxy.Start("127.0.0.1:6020", "127.0.0.1:6003"))
+	defer proxy.Stop()
+
 	writerDone := make(chan struct{})
 
 	go func() {
@@ -264,27 +272,9 @@ func TestEncryptionRetransmit(t *testing.T) {
 		config.StreamId = "publish"
 		config.Passphrase = "foobarfoobar"
 
-		conn, err := Dial("srt", "127.0.0.1:6003", config)
+		conn, err := Dial("srt", "127.0.0.1:6020", config)
 		if !assert.NoError(t, err) {
 			panic(err.Error())
-		}
-
-		counter := 0
-
-		dialer, _ := conn.(*dialer)
-		originalOnSend := dialer.conn.onSend
-		dialer.conn.onSend = func(p packet.Packet) {
-			if !p.Header().IsControlPacket {
-				// Drop every 2nd original packet
-				if !p.Header().RetransmittedPacketFlag {
-					counter++
-					if counter%2 == 0 {
-						return
-					}
-				}
-			}
-
-			originalOnSend(p)
 		}
 
 		for range 5 {
@@ -295,7 +285,12 @@ func TestEncryptionRetransmit(t *testing.T) {
 			assert.Equal(t, 12, n)
 		}
 
-		time.Sleep(3 * time.Second)
+		// Close as soon as the reader has all the data, the connection's buffers are flushed on close
+		waitOrFail(t, dataReader1.Done(), 5*time.Second, "the reader didn't receive all the data")
+
+		stats := Statistics{}
+		conn.Stats(&stats)
+		assert.Greater(t, stats.Accumulated.PktRetrans, uint64(0), "no packet has been retransmitted")
 
 		err = conn.Close()
 		assert.NoError(t, err)
@@ -365,7 +360,7 @@ func TestEncryptionKeySwap(t *testing.T) {
 
 	// Test transmitting encrypted messages with key swap in between
 
-	dataReader1 := bytes.Buffer{}
+	dataReader1 := newRecvBuffer(150 * len(message))
 
 	readerConnected := make(chan struct{})
 	readerDone := make(chan struct{})
@@ -429,7 +424,8 @@ func TestEncryptionKeySwap(t *testing.T) {
 			assert.Equal(t, 12, n)
 		}
 
-		time.Sleep(3 * time.Second)
+		// Close as soon as the reader has all the data, the connection's buffers are flushed on close
+		waitOrFail(t, dataReader1.Done(), 5*time.Second, "the reader didn't receive all the data")
 
 		err = conn.Close()
 		assert.NoError(t, err)

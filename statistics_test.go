@@ -1,7 +1,6 @@
 package srt
 
 import (
-	"bytes"
 	"sync"
 	"testing"
 	"time"
@@ -63,7 +62,7 @@ func TestPktSentRecv(t *testing.T) {
 	readerConnected := make(chan struct{})
 	readerDone := make(chan struct{})
 
-	dataReader := bytes.Buffer{}
+	dataReader := newRecvBuffer(len(message))
 
 	go func() {
 		defer close(readerDone)
@@ -118,7 +117,8 @@ func TestPktSentRecv(t *testing.T) {
 		}
 		assert.Equal(t, 12, n)
 
-		time.Sleep(3 * time.Second)
+		// Close as soon as the reader has the data, the connection's buffers are flushed on close
+		waitOrFail(t, dataReader.Done(), 5*time.Second, "the reader didn't receive the data")
 
 		conn.Stats(&statsWriter)
 
@@ -216,7 +216,12 @@ func TestPktRecvLoss(t *testing.T) {
 		}
 		assert.Equal(t, 12, n)
 
-		time.Sleep(3 * time.Second)
+		// Close as soon as the server acknowledged the packet, the connection's buffers are flushed on close
+		assert.Eventually(t, func() bool {
+			s := Statistics{}
+			conn.Stats(&s)
+			return s.Accumulated.PktSent == 1 && s.Instantaneous.PktSendBuf == 0
+		}, 5*time.Second, 10*time.Millisecond, "the packet hasn't been acknowledged")
 
 		conn.Stats(&statsWriter)
 

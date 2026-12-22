@@ -1,7 +1,6 @@
 package srt
 
 import (
-	"bytes"
 	"sync"
 	"testing"
 	"time"
@@ -59,8 +58,8 @@ func TestPubSub(t *testing.T) {
 	readerDoneWg := sync.WaitGroup{}
 	readerDoneWg.Add(2)
 
-	dataReader1 := bytes.Buffer{}
-	dataReader2 := bytes.Buffer{}
+	dataReader1 := newRecvBuffer(len(message))
+	dataReader2 := newRecvBuffer(len(message))
 
 	go func() {
 		config := DefaultConfig()
@@ -139,7 +138,9 @@ func TestPubSub(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, 12, n)
 
-		time.Sleep(3 * time.Second)
+		// Close as soon as both readers have the data, the connection's buffers are flushed on close
+		waitOrFail(t, dataReader1.Done(), 5*time.Second, "reader 1 didn't receive the data")
+		waitOrFail(t, dataReader2.Done(), 5*time.Second, "reader 2 didn't receive the data")
 
 		err = conn.Close()
 		require.NoError(t, err)
