@@ -28,6 +28,11 @@ type ReceiveConfig struct {
 	// empty receive buffer. As in libsrt, receiving can't continue and the connection should be closed.
 	// It's called with the receiver's lock held and must not call back into the receiver.
 	OnSequenceDiscrepancy func(seq circular.Number)
+
+	// OnBufferFull is called with the sequence number of every packet that doesn't fit into the receive
+	// buffer and is dropped. It's called with the receiver's lock held and must not call back into the
+	// receiver.
+	OnBufferFull func(seq circular.Number)
 }
 
 // receiver implements the Receiver interface
@@ -82,6 +87,7 @@ type receiver struct {
 	sendNAK               func(list []circular.Number)
 	deliver               func(p packet.Packet)
 	onSequenceDiscrepancy func(seq circular.Number)
+	onBufferFull          func(seq circular.Number)
 }
 
 // NewReceiver takes a ReceiveConfig and returns a new Receiver
@@ -106,6 +112,7 @@ func NewReceiver(config ReceiveConfig) congestion.Receiver {
 		sendNAK:               config.OnSendNAK,
 		deliver:               config.OnDeliver,
 		onSequenceDiscrepancy: config.OnSequenceDiscrepancy,
+		onBufferFull:          config.OnBufferFull,
 	}
 
 	if r.maxDropDistance == 0 || r.maxDropDistance >= packet.MAX_SEQUENCENUMBER/2 {
@@ -130,6 +137,10 @@ func NewReceiver(config ReceiveConfig) congestion.Receiver {
 
 	if r.onSequenceDiscrepancy == nil {
 		r.onSequenceDiscrepancy = func(seq circular.Number) {}
+	}
+
+	if r.onBufferFull == nil {
+		r.onBufferFull = func(seq circular.Number) {}
 	}
 
 	r.rate.last = 0
@@ -299,8 +310,15 @@ func (r *receiver) push(pkt packet.Packet, dropped bool) {
 	// to deliver, and one of them always stays free. A packet past its end doesn't fit and is dropped,
 	// before it can move maxSeen or register a loss. Otherwise a peer could make the buffer grow without
 	// bounds, e.g. with a timestamp far in the future that blocks the delivery of all packets behind it.
-	// The packet has already been counted as received above. As in libsrt, it isn't counted as dropped.
+	// The packet has already been counted as received above. Unlike libsrt, it's also counted as dropped,
+	// such that the loss is visible in the statistics.
 	if sequenceDistance(r.lastDeliveredSequenceNumber, pkt.Header().PacketSequenceNumber) >= r.bufferPackets {
+		r.statistics.PktDrop++
+		r.statistics.ByteDrop += pktLen
+		r.statistics.PktBufferFull++
+
+		r.onBufferFull(pkt.Header().PacketSequenceNumber)
+
 		if r.packetList.Len() == 0 {
 			// The sequence numbers jumped further than the buffer reaches, which can't be recovered from.
 			// libsrt: "SEQUENCE DISCREPANCY. BREAKING CONNECTION."

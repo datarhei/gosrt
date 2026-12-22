@@ -228,6 +228,14 @@ type srtConn struct {
 	recv congestion.Receiver
 	snd  congestion.Sender
 
+	// The size of the receive buffer in packets, and the logging of packets that don't fit into it
+	recvBufferPackets uint32
+	bufferFull        struct {
+		logged  bool
+		lastLog uint64 // microseconds, connection time of the last message
+		dropped uint64 // packets dropped since the last message
+	}
+
 	// FEC
 	fecGen *fec.Generator
 	fecRec *fec.Reconstructor
@@ -357,6 +365,8 @@ func newSRTConn(config srtConnConfig) *srtConn {
 
 	c.tick = 10 * time.Millisecond
 
+	c.recvBufferPackets = c.config.receiveBufferPackets()
+
 	// 4.8.1.  Packet Acknowledgement (ACKs, ACKACKs) -> periodicACK = 10 milliseconds
 	// 4.8.2.  Packet Retransmission (NAKs) -> periodicNAK at least 20 milliseconds
 	c.recv = live.NewReceiver(live.ReceiveConfig{
@@ -365,7 +375,7 @@ func newSRTConn(config srtConnConfig) *srtConn {
 		PeriodicNAKInterval:   20_000,
 		MaxDropDistance:       c.config.FC,
 		ReorderTolerance:      c.config.LossMaxTTL,
-		BufferPackets:         c.config.receiveBufferPackets(),
+		BufferPackets:         c.recvBufferPackets,
 		OnSendACK:             c.sendACK,
 		OnSendNAK:             c.sendNAK,
 		OnDeliver:             c.deliver,
@@ -377,6 +387,7 @@ func newSRTConn(config srtConnConfig) *srtConn {
 			// The receiver calls this with its lock held, and close() flushes the receiver
 			go c.close()
 		},
+		OnBufferFull: c.logBufferFull,
 	})
 
 	// 4.6.  Too-Late Packet Drop -> 125% of SRT latency, at least 1 second
@@ -842,6 +853,37 @@ func (c *srtConn) handleRecoveredPackets(pkts []packet.Packet) {
 		c.log("connection:filter", func() string { return fmt.Sprintf("recovered packet %d", p.Header().PacketSequenceNumber.Val()) })
 		c.handleDataPacket(p)
 	}
+}
+
+// bufferFullLogInterval is the minimum time between two messages about packets that don't fit into the receive buffer.
+const bufferFullLogInterval = 10 * time.Second
+
+// logBufferFull logs that a packet has been dropped because it didn't fit into the receive buffer. The first drop
+// is logged right away, later ones at most every bufferFullLogInterval, with the number of packets dropped since
+// the last message. It's called by the receiver with its lock held.
+func (c *srtConn) logBufferFull(seq circular.Number) {
+	c.bufferFull.dropped++
+
+	now := c.getTimestamp()
+	if c.bufferFull.logged && now-c.bufferFull.lastLog < uint64(bufferFullLogInterval.Microseconds()) {
+		return
+	}
+
+	first := !c.bufferFull.logged
+	dropped := c.bufferFull.dropped
+	since := time.Duration(now-c.bufferFull.lastLog) * time.Microsecond
+
+	c.bufferFull.logged = true
+	c.bufferFull.lastLog = now
+	c.bufferFull.dropped = 0
+
+	c.log("data:recv:bufferfull", func() string {
+		if first {
+			return fmt.Sprintf("receive buffer full (%d packets), dropped packet %d. Increase ReceiverBufferSize, and FC, which caps it", c.recvBufferPackets, seq.Val())
+		}
+
+		return fmt.Sprintf("receive buffer full (%d packets), dropped %d packets in the last %s, the last one %d. Increase ReceiverBufferSize, and FC, which caps it", c.recvBufferPackets, dropped, since.Round(time.Second), seq.Val())
+	})
 }
 
 // handleDataPacket processes a data packet that has been received from the network

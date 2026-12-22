@@ -139,9 +139,12 @@ type ReceiveStats struct {
 	ByteLate uint64
 
 	// The total number of dropped DATA packets and, as a result, not delivered to the upstream application. This includes packets
-	// that arrived too late, already received, or already ACKed.
+	// that arrived too late, already received, already ACKed, or that didn't fit into the receive buffer.
 	PktDrop  uint64
 	ByteDrop uint64
+
+	// The total number of DATA packets that have been dropped because they didn't fit into the receive buffer. They are included in PktDrop.
+	PktBufferFull uint64
 
 	// instantaneous
 	PktBuf  uint64

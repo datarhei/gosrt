@@ -1404,6 +1404,7 @@ const (
 type bufferRecvLog struct {
 	naks          [][]uint32
 	discrepancies []uint32
+	bufferFull    []uint32
 	delivered     []uint32
 }
 
@@ -1421,6 +1422,9 @@ func mockBufferRecv(base uint32, log *bufferRecvLog) *receiver {
 		},
 		OnSequenceDiscrepancy: func(seq circular.Number) {
 			log.discrepancies = append(log.discrepancies, seq.Val())
+		},
+		OnBufferFull: func(seq circular.Number) {
+			log.bufferFull = append(log.bufferFull, seq.Val())
 		},
 	}).(*receiver)
 }
@@ -1460,8 +1464,14 @@ func TestRecvBufferFull(t *testing.T) {
 		require.Equal(t, uint64(bufferTestPackets-1), recv.statistics.PktBuf)
 		require.Equal(t, uint64(bufferTestPackets-1), recv.statistics.ByteBuf)
 		require.Equal(t, uint64(bufferTestPackets+10), recv.statistics.Pkt)
-		require.Equal(t, uint64(0), recv.statistics.PktDrop)
 		require.Equal(t, bufferSeq(base, bufferTestPackets-2), recv.maxSeenSequenceNumber)
+
+		// The packets that don't fit are counted as dropped
+		require.Equal(t, uint64(11), recv.statistics.PktDrop)
+		require.Equal(t, uint64(11), recv.statistics.ByteDrop)
+		require.Equal(t, uint64(11), recv.statistics.PktBufferFull)
+		require.Len(t, log.bufferFull, 11)
+		require.Equal(t, bufferSeq(base, bufferTestPackets-1).Val(), log.bufferFull[0])
 
 		recv.Tick(10)
 
@@ -1471,6 +1481,7 @@ func TestRecvBufferFull(t *testing.T) {
 		recv.Push(bufferPacket(base, bufferTestPackets-1, bufferDue))
 
 		require.Equal(t, bufferTestPackets-1, recv.packetList.Len())
+		require.Equal(t, uint64(12), recv.statistics.PktBufferFull)
 		require.Empty(t, log.naks)
 		require.Empty(t, log.discrepancies)
 	}
@@ -1489,7 +1500,9 @@ func TestRecvBufferFullOfDropped(t *testing.T) {
 
 		require.Equal(t, bufferTestPackets-1, recv.packetList.Len())
 		require.Len(t, recv.dropped, bufferTestPackets-1)
-		require.Equal(t, uint64(bufferTestPackets-1), recv.statistics.PktDrop)
+		// The placeholders, and the 6 packets that don't fit
+		require.Equal(t, uint64(bufferTestPackets-1+6), recv.statistics.PktDrop)
+		require.Equal(t, uint64(6), recv.statistics.PktBufferFull)
 		require.Equal(t, uint64(0), recv.statistics.PktBuf)
 		require.Equal(t, bufferSeq(base, bufferTestPackets-2), recv.maxSeenSequenceNumber)
 
@@ -1497,6 +1510,7 @@ func TestRecvBufferFullOfDropped(t *testing.T) {
 		recv.Push(bufferPacket(base, bufferTestPackets-1, bufferFuture))
 
 		require.Equal(t, bufferTestPackets-1, recv.packetList.Len())
+		require.Equal(t, uint64(7), recv.statistics.PktBufferFull)
 		require.Empty(t, log.discrepancies)
 	}
 }
@@ -1521,6 +1535,8 @@ func TestRecvBufferBoundary(t *testing.T) {
 		require.Equal(t, bufferSeq(base, bufferTestPackets-2), recv.maxSeenSequenceNumber)
 		require.Len(t, log.naks, 1)
 		require.Equal(t, uint64(bufferTestPackets-2), recv.statistics.PktLoss)
+		require.Equal(t, uint64(1), recv.statistics.PktBufferFull)
+		require.Equal(t, []uint32{bufferSeq(base, bufferTestPackets-1).Val()}, log.bufferFull)
 		require.Empty(t, log.discrepancies)
 	}
 }
@@ -1538,6 +1554,11 @@ func TestRecvBufferSequenceDiscrepancy(t *testing.T) {
 		require.Equal(t, bufferSeq(base, 0).Dec(), recv.maxSeenSequenceNumber)
 		require.Empty(t, log.naks)
 		require.Equal(t, uint64(0), recv.statistics.PktLoss)
+
+		// The packet is dropped, so it's counted as well
+		require.Equal(t, uint64(1), recv.statistics.PktDrop)
+		require.Equal(t, uint64(1), recv.statistics.PktBufferFull)
+		require.Equal(t, []uint32{bufferSeq(base, bufferTestPackets-1).Val()}, log.bufferFull)
 
 		// Not if the buffer holds a packet
 		log = bufferRecvLog{}
