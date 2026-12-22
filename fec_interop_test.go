@@ -31,6 +31,28 @@ func interopChunk(i int) []byte {
 	return chunk
 }
 
+// isLastChunk returns whether chunk is the last of n chunks.
+func isLastChunk(chunk []byte, n int) bool {
+	return len(chunk) >= 4 && binary.BigEndian.Uint32(chunk[0:4]) == uint32(n-1)
+}
+
+// waitUntil polls cond every 10ms until it's true or the timeout passed. It returns whether cond became true.
+func waitUntil(timeout time.Duration, cond func() bool) bool {
+	deadline := time.Now().Add(timeout)
+	for !cond() {
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	return true
+}
+
+// interopDrainWait is how long to wait for the sent data to be through after the last chunk has been sent. It's
+// a fallback, the data is usually through much earlier.
+const interopDrainWait = 2 * time.Second
+
 type interopResult struct {
 	received  int
 	corrupted int
@@ -98,6 +120,9 @@ func runLibsrtPublisherToGoSRT(t *testing.T, filter string, proxyPort, listenPor
 	var wg sync.WaitGroup
 	wg.Add(1)
 
+	accepted := make(chan Conn, 1)
+	lastSeen := make(chan struct{})
+
 	go func() {
 		defer wg.Done()
 
@@ -107,14 +132,20 @@ func runLibsrtPublisherToGoSRT(t *testing.T, filter string, proxyPort, listenPor
 		}
 		defer conn.Close()
 
+		accepted <- conn
+
+		// Reads until the listener is closed
 		buf := make([]byte, 2048)
 		for {
-			conn.SetReadDeadline(time.Now().Add(2 * time.Second))
-			n, err := conn.Read(buf)
+			m, err := conn.Read(buf)
 			if err != nil {
 				return
 			}
-			chunks = append(chunks, bytes.Clone(buf[:n]))
+			chunks = append(chunks, bytes.Clone(buf[:m]))
+
+			if isLastChunk(buf[:m], n) {
+				close(lastSeen)
+			}
 		}
 	}()
 
@@ -129,9 +160,24 @@ func runLibsrtPublisherToGoSRT(t *testing.T, filter string, proxyPort, listenPor
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	require.NoError(t, cmd.Start())
+	defer cmd.Process.Kill()
 
-	// Give the handshake some time, it might need retries because of the packet loss
-	time.Sleep(time.Second)
+	var conn Conn
+	select {
+	case conn = <-accepted:
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "srt-live-transmit didn't connect")
+	}
+
+	// srt-live-transmit drops what it reads before its side of the connection is established, which is a
+	// moment after ours. It answers our ACKs with ACKACKs only from then on.
+	c := conn.(*srtConn)
+	require.True(t, waitUntil(5*time.Second, func() bool {
+		c.statisticsLock.RLock()
+		defer c.statisticsLock.RUnlock()
+
+		return c.statistics.pktRecvACKACK > 0
+	}), "srt-live-transmit didn't confirm the connection")
 
 	for i := 0; i < n; i++ {
 		_, err := stdin.Write(interopChunk(i))
@@ -139,8 +185,15 @@ func runLibsrtPublisherToGoSRT(t *testing.T, filter string, proxyPort, listenPor
 		time.Sleep(2 * time.Millisecond)
 	}
 
-	time.Sleep(time.Second)
+	// The data is delivered in order, so all of it is through when the last chunk arrived
+	select {
+	case <-lastSeen:
+	case <-time.After(interopDrainWait):
+	}
+
+	// srt-live-transmit doesn't exit at the end of its input
 	stdin.Close()
+	cmd.Process.Signal(os.Interrupt)
 
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
@@ -151,6 +204,8 @@ func runLibsrtPublisherToGoSRT(t *testing.T, filter string, proxyPort, listenPor
 		<-done
 	}
 
+	// End the reader
+	ln.Close()
 	wg.Wait()
 
 	t.Logf("srt-live-transmit: %s", stderr.String())
@@ -214,7 +269,16 @@ func runGoSRTToLibsrtSubscriber(t *testing.T, filter string, proxyPort, listenPo
 		time.Sleep(2 * time.Millisecond)
 	}
 
-	time.Sleep(2 * time.Second)
+	// All the data has arrived when it has been acknowledged: srt-live-transmit acknowledges the packets it
+	// received and those it dropped because they were too late. It outputs a packet only after the latency
+	// from its arrival, which can't be seen in its output, because that is buffered.
+	waitUntil(interopDrainWait, func() bool {
+		stats := Statistics{}
+		conn.Stats(&stats)
+		return stats.Instantaneous.PktSendBuf == 0
+	})
+	time.Sleep(config.Latency + 100*time.Millisecond)
+
 	conn.Close()
 
 	// Stop it gracefully, such that it flushes its output
