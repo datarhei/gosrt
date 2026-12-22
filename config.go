@@ -789,3 +789,9 @@ func (c *Config) receiveBufferPackets() uint32 {
 
 	return min(packets, c.FC)
 }
+
+// flightCapacity returns the flow window in packets that is announced to the peer in the handshake, as libsrt's
+// CSrtConfig::flightCapacity: the size of the receive buffer, unless FC is smaller. The config must be valid.
+func (c *Config) flightCapacity() uint32 {
+	return min(c.receiveBufferPackets(), c.FC)
+}

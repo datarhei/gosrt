@@ -66,6 +66,14 @@ type ReceiverDropper interface {
 	Drop(first, last circular.Number)
 }
 
+// ReceiverBuffer is optionally implemented by receivers with a bounded receive buffer. Existing Receiver
+// implementations do not need to implement it.
+type ReceiverBuffer interface {
+	// AvailableBuffer returns the number of packets the receive buffer has room for. It's reported to the
+	// sender in every full ACK.
+	AvailableBuffer() uint32
+}
+
 // ReceiverPacketDropper is optionally implemented by receivers that can hold the place of a
 // received packet that has to be dropped. Existing Receiver implementations do not need to implement it.
 type ReceiverPacketDropper interface {

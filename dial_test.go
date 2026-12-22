@@ -251,7 +251,8 @@ func TestDialV4(t *testing.T) {
 	require.Equal(t, uint16(2), recvcif.ExtensionField)
 	require.Equal(t, sendcif.InitialPacketSequenceNumber, recvcif.InitialPacketSequenceNumber)
 	require.Equal(t, sendcif.MaxTransmissionUnitSize, recvcif.MaxTransmissionUnitSize)
-	require.Equal(t, sendcif.MaxFlowWindowSize, recvcif.MaxFlowWindowSize)
+	// The listener announces its own flow window, the size of its receive buffer
+	require.Equal(t, uint32(DEFAULT_RCVBUF_PACKETS), recvcif.MaxFlowWindowSize)
 	require.Equal(t, sendcif.HandshakeType, recvcif.HandshakeType)
 	require.Empty(t, recvcif.SynCookie)
 
@@ -421,7 +422,8 @@ func TestDialV5(t *testing.T) {
 	require.Equal(t, uint16(5), recvcif.ExtensionField)
 	require.Equal(t, sendcif.InitialPacketSequenceNumber, recvcif.InitialPacketSequenceNumber)
 	require.Equal(t, sendcif.MaxTransmissionUnitSize, recvcif.MaxTransmissionUnitSize)
-	require.Equal(t, sendcif.MaxFlowWindowSize, recvcif.MaxFlowWindowSize)
+	// The listener announces its own flow window, the size of its receive buffer
+	require.Equal(t, uint32(DEFAULT_RCVBUF_PACKETS), recvcif.MaxFlowWindowSize)
 	require.Equal(t, sendcif.HandshakeType, recvcif.HandshakeType)
 	require.Empty(t, recvcif.SynCookie)
 

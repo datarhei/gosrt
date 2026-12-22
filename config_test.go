@@ -107,3 +107,28 @@ func TestReceiveBufferPackets(t *testing.T) {
 		})
 	}
 }
+
+func TestFlightCapacity(t *testing.T) {
+	tests := []struct {
+		name    string
+		rcvbuf  uint32
+		fc      uint32
+		packets uint32
+	}{
+		{"default", 0, 25600, DEFAULT_RCVBUF_PACKETS},
+		{"default capped at FC", 0, 1000, 1000},
+		{"receive buffer", 100 * 1472, 25600, 100},
+		{"receive buffer capped at FC", 8192 * 1472, 1000, 1000},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			config := DefaultConfig()
+			config.ReceiverBufferSize = tc.rcvbuf
+			config.FC = tc.fc
+			require.NoError(t, config.Validate())
+
+			require.Equal(t, tc.packets, config.flightCapacity())
+		})
+	}
+}

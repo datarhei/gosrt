@@ -18,7 +18,7 @@ type CIFACK struct {
 	LastACKPacketSequenceNumber circular.Number
 	RTT                         uint32 // microseconds
 	RTTVar                      uint32 // microseconds
-	AvailableBufferSize         uint32 // bytes
+	AvailableBufferSize         uint32 // packets
 	PacketsReceivingRate        uint32 // packets/s
 	EstimatedLinkCapacity       uint32
 	ReceivingRate               uint32 // bytes/s

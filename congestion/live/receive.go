@@ -165,6 +165,14 @@ func (r *receiver) Stats() congestion.ReceiveStats {
 	return r.statistics
 }
 
+// AvailableBuffer returns how many packets the receive buffer has room for, see availableBuffer.
+func (r *receiver) AvailableBuffer() uint32 {
+	r.lock.Lock()
+	defer r.lock.Unlock()
+
+	return r.availableBuffer()
+}
+
 // availableBuffer returns how many packets the receive buffer has room for, as libsrt's CRcvBuffer::getAvailSize:
 // its capacity, which is one packet less than its size, minus the packets that have been acknowledged, but not yet
 // delivered. The caller must hold the lock.

@@ -488,6 +488,9 @@ func (req *connRequest) Accept() (Conn, error) {
 	req.handshake.SRTSocketId = req.socketId
 	req.handshake.SynCookie = 0
 
+	// Announce our own flow window, not the one of the caller
+	req.handshake.MaxFlowWindowSize = req.config.flightCapacity()
+
 	if req.handshake.Version == 5 {
 		//  3.2.1.1.1.  Handshake Extension Message Flags
 		req.handshake.SRTHS.SRTVersion = SRT_VERSION

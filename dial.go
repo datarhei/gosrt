@@ -353,7 +353,7 @@ func (dl *dialer) handleHandshake(p packet.Packet) {
 		cif.HandshakeType = packet.HSTYPE_CONCLUSION
 		cif.InitialPacketSequenceNumber = dl.initialPacketSequenceNumber
 		cif.MaxTransmissionUnitSize = dl.config.MSS // MTU size
-		cif.MaxFlowWindowSize = dl.config.FC
+		cif.MaxFlowWindowSize = dl.config.flightCapacity()
 		cif.SRTSocketId = dl.socketId
 		cif.PeerIP.FromNetAddr(dl.localAddr)
 
@@ -631,7 +631,7 @@ func (dl *dialer) sendInduction() {
 		ExtensionField:              2,
 		InitialPacketSequenceNumber: circular.New(0, packet.MAX_SEQUENCENUMBER),
 		MaxTransmissionUnitSize:     dl.config.MSS, // MTU size
-		MaxFlowWindowSize:           dl.config.FC,
+		MaxFlowWindowSize:           dl.config.flightCapacity(),
 		HandshakeType:               packet.HSTYPE_INDUCTION,
 		SRTSocketId:                 dl.socketId,
 		SynCookie:                   0,

@@ -189,6 +189,9 @@ type srtConn struct {
 	lastACKedACK    circular.Number
 	haveACKedACK    bool
 
+	// The last full ACK reported a full receive buffer. See sendACK.
+	lastACKBufferFull bool
+
 	initialPacketSequenceNumber circular.Number
 
 	tsbpdTimeBase       uint64 // microseconds
@@ -1580,12 +1583,23 @@ func (c *srtConn) sendNAK(list []circular.Number) {
 }
 
 // sendACK sends an ACK to the peer with the given sequence number. A full ACK
-// that repeats an unchanged sequence is deferred according to dropRepeatedACK.
+// that repeats an unchanged sequence is deferred according to dropRepeatedACK,
+// unless the receive buffer has room again after the last full ACK reported it
+// as full.
 func (c *srtConn) sendACK(seq circular.Number, lite bool) {
+	available := c.availableBuffer()
+
 	c.ackLock.Lock()
 	defer c.ackLock.Unlock()
 
-	if !lite && c.dropRepeatedACK(seq) {
+	// As in libsrt, if the last full ACK reported a full receive buffer and there's room again, a full ACK is
+	// sent right away, such that the sender can continue.
+	needFullACK := c.lastACKBufferFull && available > 0
+	if needFullACK {
+		lite = false
+	}
+
+	if !lite && !needFullACK && c.dropRepeatedACK(seq) {
 		return
 	}
 
@@ -1609,10 +1623,12 @@ func (c *srtConn) sendACK(seq circular.Number, lite bool) {
 
 		cif.RTT = uint32(c.rtt.RTT())
 		cif.RTTVar = uint32(c.rtt.RTTVar())
-		cif.AvailableBufferSize = c.config.FC        // TODO: available buffer size (packets)
+		cif.AvailableBufferSize = available          // packets the receive buffer has room for
 		cif.PacketsReceivingRate = uint32(pps)       // packets receiving rate (packets/s)
 		cif.EstimatedLinkCapacity = uint32(capacity) // estimated link capacity (packets/s), not relevant for live mode
 		cif.ReceivingRate = uint32(bps)              // receiving rate (bytes/s), not relevant for live mode
+
+		c.lastACKBufferFull = available == 0
 
 		p.Header().TypeSpecific = c.nextACKNumber.Val()
 
@@ -1640,6 +1656,16 @@ func (c *srtConn) sendACK(seq circular.Number, lite bool) {
 	c.statisticsLock.Unlock()
 
 	c.pop(p)
+}
+
+// availableBuffer returns the number of packets the receive buffer has room for. A receiver without a bounded
+// receive buffer has always room for the flow window.
+func (c *srtConn) availableBuffer() uint32 {
+	if buffer, ok := c.recv.(congestion.ReceiverBuffer); ok {
+		return buffer.AvailableBuffer()
+	}
+
+	return c.config.FC
 }
 
 // dropRepeatedACK reports whether a full ACK for seq can be deferred without
