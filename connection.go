@@ -855,6 +855,31 @@ func (c *srtConn) handleDataPacket(p packet.Packet) {
 
 	tsbpdTimeBaseOffset := c.getTsbpdTimeBaseOffset(header.Timestamp)
 
+	// A wrap of the timestamp that the wrapping period did not carry. The period above is moved by data packets alone:
+	// one stamped in the last 30 s before the wrap starts it, one stamped 30 to 60 s after the wrap ends it and carries
+	// the wrap. A peer that keeps the connection (keepalives) and sends no data packet in one of those two windows wraps
+	// unseen, and every packet after it would be timed 2^32 us (71.6 minutes) before its arrival, for as long as the
+	// connection lasts. A packet's time on the local clock is within seconds of its arrival, so a packet that reads more
+	// than half the range of the timestamp before its arrival has wrapped unseen: the wraps are carried here, for this
+	// packet and those after it, and the wrapping period is over.
+	//
+	// The packet's time is summed as its delivery time is below, the drift correction included: two clocks that have
+	// drifted apart over a long connection are not a wrap. The carry starts from this packet's own offset, which holds
+	// the wrapping period's wrap when the packet is stamped in the 30 s after one.
+	if c.havePeerOffset {
+		const timestampRange = int64(packet.MAX_TIMESTAMP) + 1
+		pktTime := int64(tsbpdTimeBaseOffset+uint64(header.Timestamp)) + c.tsbpdPeerOffset + c.tsbpdDrift
+		if behind := int64(c.getTimestamp()) - pktTime; behind > timestampRange/2 {
+			wraps := (behind + timestampRange/2) / timestampRange
+			c.tsbpdWrapPeriod = false
+			c.tsbpdTimeBaseOffset = tsbpdTimeBaseOffset + uint64(wraps*timestampRange)
+			tsbpdTimeBaseOffset = c.tsbpdTimeBaseOffset
+			c.log("connection:tsbpd", func() string {
+				return fmt.Sprintf("TSBPD wrap taken from the arrival of a data packet, wraps=%d", wraps)
+			})
+		}
+	}
+
 	// The offset between the clock of the peer and the local clock is taken from the first original data packet,
 	// such that it is delivered after the TSBPD delay from its arrival. The time of the handshake can't be used for
 	// that, because the peer may use a different clock for the timestamps of the handshake and the data packets.
