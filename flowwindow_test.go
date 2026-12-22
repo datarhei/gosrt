@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strconv"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/datarhei/gosrt/circular"
@@ -141,4 +142,65 @@ func TestFullACKReportsAvailableBuffer(t *testing.T) {
 	// Otherwise it stays light
 	c.sendACK(seq(14), true)
 	require.True(t, sent[len(sent)-1].lite)
+}
+
+func TestFlowWindowProtectsReceiveBuffer(t *testing.T) {
+	// The receiver holds the packets of 1 s, but its receive buffer has only room for 31 of them. The sender sends
+	// 200 packets per second. Without flow control, the receiver would drop most of them, because they don't fit
+	// into its receive buffer. With flow control, the sender holds them back until the receiver has room again.
+	// They arrive late and are delivered right away, so none of them is lost.
+	synctest.Test(t, func(t *testing.T) {
+		clientConfig := DefaultConfig()
+		clientConfig.Latency = time.Second
+
+		serverConfig := DefaultConfig()
+		serverConfig.Latency = time.Second
+		serverConfig.ReceiverBufferSize = 32 * (serverConfig.MSS - UDP_HEADER_SIZE)
+
+		client, server, _ := newMemPairWith(t, clientConfig, serverConfig)
+
+		require.Equal(t, uint64(32), func() uint64 {
+			s := &Statistics{}
+			client.Stats(s)
+			return s.Instantaneous.PktFlowWindow
+		}())
+
+		received := 0
+		go func() {
+			buf := make([]byte, 1316)
+			for {
+				if _, err := server.Read(buf); err != nil {
+					return
+				}
+				received++
+			}
+		}()
+
+		payload := make([]byte, 1316)
+		for range 600 {
+			_, err := client.Write(payload)
+			require.NoError(t, err)
+			time.Sleep(5 * time.Millisecond)
+		}
+
+		// Let everything that can be delivered be delivered
+		time.Sleep(5 * time.Second)
+		synctest.Wait()
+
+		clientStats := &Statistics{}
+		client.Stats(clientStats)
+		serverStats := &Statistics{}
+		server.Stats(serverStats)
+
+		t.Logf("sent %d, dropped by the sender %d, received %d, dropped by the receiver %d (buffer full %d), delivered %d",
+			clientStats.Accumulated.PktSent, clientStats.Accumulated.PktSendDrop,
+			serverStats.Accumulated.PktRecv, serverStats.Accumulated.PktRecvDrop, serverStats.Accumulated.PktRecvBufferFull, received)
+
+		require.Zero(t, serverStats.Accumulated.PktRecvBufferFull, "the receive buffer overflowed")
+		require.Zero(t, serverStats.Accumulated.PktRecvDrop)
+
+		// The stream didn't stall, all packets have been delivered
+		require.Equal(t, 600, received)
+		require.Equal(t, uint64(600), clientStats.Accumulated.PktSentUnique)
+	})
 }

@@ -18,6 +18,7 @@ type SendConfig struct {
 	InputBW               int64
 	MinInputBW            int64
 	OverheadBW            int64
+	FlowWindow            uint32 // packets, the flow window from the handshake; zero means unlimited
 	OnDeliver             func(p packet.Packet)
 }
 
@@ -26,9 +27,17 @@ type sender struct {
 	nextSequenceNumber circular.Number
 	dropThreshold      uint64
 
-	packetList *list.List
-	lossList   *list.List
+	packetList *list.List // packets that haven't been sent yet
+	lossList   *list.List // packets that have been sent, but not acknowledged yet
 	lock       sync.RWMutex
+
+	// Flow control, as in libsrt: a new packet is only sent while fewer packets are in flight (lossList) than
+	// the receiver has room for. flowWindow is the room reported by the last full ACK, minus the packets that
+	// have been acknowledged by light ACKs since then. maxFlowWindow is the flow window from the handshake,
+	// which is the congestion window in libsrt's live mode. Zero means unlimited.
+	flowWindow    int64
+	maxFlowWindow int64
+	lastACK       circular.Number
 
 	avgPayloadSize float64 // bytes
 	pktSndPeriod   float64 // microseconds
@@ -71,6 +80,10 @@ func NewSender(config SendConfig) congestion.Sender {
 		overheadBW:     float64(config.OverheadBW),
 
 		deliver: config.OnDeliver,
+
+		flowWindow:    int64(config.FlowWindow),
+		maxFlowWindow: int64(config.FlowWindow),
+		lastACK:       config.InitialSequenceNumber,
 	}
 
 	if s.deliver == nil {
@@ -105,6 +118,12 @@ func (s *sender) Stats() congestion.SendStats {
 	s.statistics.MbpsEstimatedSentBandwidth = s.rate.estimatedSentBW * 8 / 1024 / 1024
 
 	s.statistics.PktLossRate = s.rate.pktLossRate
+
+	s.statistics.PktFlightSize = uint64(s.lossList.Len())
+	s.statistics.PktFlowWindow = 0
+	if s.flowWindow > 0 {
+		s.statistics.PktFlowWindow = uint64(s.flowWindow)
+	}
 
 	return s.statistics
 }
@@ -157,8 +176,16 @@ func (s *sender) Push(p packet.Packet) {
 	}
 
 	s.packetList.PushBack(p)
+}
 
-	s.statistics.PktFlightSize = uint64(s.packetList.Len())
+// windowAllows returns whether a new packet can be sent while inFlight packets haven't been acknowledged yet.
+// The caller must hold the lock.
+func (s *sender) windowAllows(inFlight int) bool {
+	if s.maxFlowWindow == 0 {
+		return true
+	}
+
+	return min(s.flowWindow, s.maxFlowWindow) > int64(inFlight)
 }
 
 func (s *sender) Tick(now uint64) {
@@ -168,6 +195,11 @@ func (s *sender) Tick(now uint64) {
 	for e := s.packetList.Front(); e != nil; e = e.Next() {
 		p := e.Value.(packet.Packet)
 		if p.Header().PktTsbpdTime <= now {
+			// The receiver has no room for more packets. They wait until it has, or until they are too late.
+			if !s.windowAllows(s.lossList.Len() + len(removeList)) {
+				break
+			}
+
 			s.statistics.Pkt++
 			s.statistics.PktUnique++
 
@@ -193,6 +225,32 @@ func (s *sender) Tick(now uint64) {
 	for _, e := range removeList {
 		s.lossList.PushBack(e.Value)
 		s.packetList.Remove(e)
+	}
+
+	// Packets that are held back by the flow window are dropped as well, if they're too late. As in libsrt,
+	// they keep their sequence number, and the receiver skips the gap.
+	removeList = removeList[:0]
+	for e := s.packetList.Front(); e != nil; e = e.Next() {
+		p := e.Value.(packet.Packet)
+
+		if p.Header().PktTsbpdTime+s.dropThreshold > now {
+			break
+		}
+
+		removeList = append(removeList, e)
+	}
+
+	for _, e := range removeList {
+		p := e.Value.(packet.Packet)
+
+		s.statistics.PktDrop++
+		s.statistics.ByteDrop += p.Len()
+
+		s.statistics.PktBuf--
+		s.statistics.ByteBuf -= p.Len()
+
+		s.packetList.Remove(e)
+		p.Decommission()
 	}
 	s.lock.Unlock()
 
@@ -251,6 +309,13 @@ func (s *sender) ACK(sequenceNumber circular.Number) {
 	s.lock.Lock()
 	defer s.lock.Unlock()
 
+	// As in libsrt, the packets that are acknowledged now take up room in the receiver's buffer until they
+	// are delivered. A full ACK reports the room afterwards, see FlowWindow.
+	if sequenceNumber.Gt(s.lastACK) {
+		s.flowWindow -= int64(s.lastACK.Distance(sequenceNumber))
+		s.lastACK = sequenceNumber
+	}
+
 	removeList := make([]*list.Element, 0, s.lossList.Len())
 	for e := s.lossList.Front(); e != nil; e = e.Next() {
 		p := e.Value.(packet.Packet)
@@ -276,6 +341,19 @@ func (s *sender) ACK(sequenceNumber circular.Number) {
 	}
 
 	s.pktSndPeriod = (s.avgPayloadSize + 16) * 1000000 / s.maxBW
+}
+
+// FlowWindow sets the number of packets the receiver has room for, as reported by a full or small ACK. An
+// ACK that is older than the last one is ignored.
+func (s *sender) FlowWindow(sequenceNumber circular.Number, packets uint32) {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+
+	if sequenceNumber.Lt(s.lastACK) {
+		return
+	}
+
+	s.flowWindow = int64(packets)
 }
 
 func (s *sender) NAK(sequenceNumbers []circular.Number) {

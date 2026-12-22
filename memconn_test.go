@@ -54,12 +54,26 @@ func (l *memLink) sendTo(to func() *srtConn, addr net.Addr) func(p packet.Packet
 	}
 }
 
-// newMemPair returns two connections that are connected by a memLink, as they are after a handshake: version 5,
-// the same initial sequence number and a latency of 120ms in both directions. It must be called in a synctest
-// bubble, such that the connections' timers and tickers run on the bubble's clock. Both connections are closed
-// when the test ends.
+// newMemPair returns two connections with the same config that are connected by a memLink, see newMemPairWith.
 func newMemPair(t *testing.T, cfg Config) (*srtConn, *srtConn, *memLink) {
 	t.Helper()
+
+	return newMemPairWith(t, cfg, cfg)
+}
+
+// newMemPairWith returns two connections that are connected by a memLink, as they are after a handshake: version 5,
+// the same initial sequence number, in each direction the larger of the sender's peer latency and the receiver's
+// latency, and each with the flow window the other announces. It must be called in a synctest bubble, such that
+// the connections' timers and tickers run on the bubble's clock. Both connections are closed when the test ends.
+func newMemPairWith(t *testing.T, clientCfg, serverCfg Config) (*srtConn, *srtConn, *memLink) {
+	t.Helper()
+
+	if err := clientCfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := serverCfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
 
 	clientAddr := &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 6001}
 	serverAddr := &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 6002}
@@ -67,9 +81,12 @@ func newMemPair(t *testing.T, cfg Config) (*srtConn, *srtConn, *memLink) {
 	link := &memLink{}
 
 	isn := circular.New(1000, packet.MAX_SEQUENCENUMBER)
-	latency := uint64((120 * time.Millisecond).Microseconds())
 
-	newConn := func(local, remote net.Addr, socketId, peerSocketId uint32, onSend func(packet.Packet)) *srtConn {
+	// The latency of each direction, as negotiated in the handshake
+	toServer := uint64(max(clientCfg.PeerLatency, serverCfg.ReceiverLatency).Microseconds())
+	toClient := uint64(max(serverCfg.PeerLatency, clientCfg.ReceiverLatency).Microseconds())
+
+	newConn := func(cfg Config, local, remote net.Addr, socketId, peerSocketId uint32, recvLatency, sendLatency uint64, peerFlowWindow uint32, onSend func(packet.Packet)) *srtConn {
 		return newSRTConn(srtConnConfig{
 			version:                     5,
 			localAddr:                   local,
@@ -78,18 +95,19 @@ func newMemPair(t *testing.T, cfg Config) (*srtConn, *srtConn, *memLink) {
 			start:                       time.Now(),
 			socketId:                    socketId,
 			peerSocketId:                peerSocketId,
-			tsbpdDelay:                  latency,
-			peerTsbpdDelay:              latency,
+			tsbpdDelay:                  recvLatency,
+			peerTsbpdDelay:              sendLatency,
+			peerFlowWindow:              peerFlowWindow,
 			initialPacketSequenceNumber: isn,
 			onSend:                      onSend,
 			logger:                      NewLogger(nil),
 		})
 	}
 
-	client := newConn(clientAddr, serverAddr, 1, 2, link.sendTo(link.server.Load, clientAddr))
+	client := newConn(clientCfg, clientAddr, serverAddr, 1, 2, toClient, toServer, serverCfg.flightCapacity(), link.sendTo(link.server.Load, clientAddr))
 	link.client.Store(client)
 
-	server := newConn(serverAddr, clientAddr, 2, 1, link.sendTo(link.client.Load, serverAddr))
+	server := newConn(serverCfg, serverAddr, clientAddr, 2, 1, toServer, toClient, clientCfg.flightCapacity(), link.sendTo(link.client.Load, serverAddr))
 	link.server.Store(server)
 
 	t.Cleanup(func() {

@@ -475,6 +475,7 @@ func (req *connRequest) Accept() (Conn, error) {
 		tsbpdTimeBase:               uint64(req.timestamp),
 		tsbpdDelay:                  uint64(recvTsbpdDelay) * 1000,
 		peerTsbpdDelay:              uint64(sendTsbpdDelay) * 1000,
+		peerFlowWindow:              req.handshake.MaxFlowWindowSize, // the caller's, the response gets ours below
 		initialPacketSequenceNumber: req.handshake.InitialPacketSequenceNumber,
 		crypto:                      req.crypto,
 		keyBaseEncryption:           packet.EvenKeyEncrypted,

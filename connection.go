@@ -275,6 +275,7 @@ type srtConnConfig struct {
 	tsbpdTimeBase               uint64 // microseconds
 	tsbpdDelay                  uint64 // microseconds
 	peerTsbpdDelay              uint64 // microseconds
+	peerFlowWindow              uint32 // packets, the flow window the peer announced in the handshake; zero means unlimited
 	initialPacketSequenceNumber circular.Number
 	crypto                      crypto.Crypto
 	keyBaseEncryption           packet.PacketEncryption
@@ -405,6 +406,7 @@ func newSRTConn(config srtConnConfig) *srtConn {
 		InputBW:               c.config.InputBW,
 		MinInputBW:            c.config.MinInputBW,
 		OverheadBW:            c.config.OverheadBW,
+		FlowWindow:            config.peerFlowWindow,
 		OnDeliver:             c.pop,
 	})
 
@@ -1111,6 +1113,13 @@ func (c *srtConn) handleACK(p packet.Packet) {
 	c.log("control:recv:ACK:cif", func() string { return cif.String() })
 
 	c.snd.ACK(cif.LastACKPacketSequenceNumber)
+
+	// A full or small ACK reports how many packets the peer's receive buffer has room for
+	if !cif.IsLite {
+		if window, ok := c.snd.(congestion.SenderFlowWindow); ok {
+			window.FlowWindow(cif.LastACKPacketSequenceNumber, cif.AvailableBufferSize)
+		}
+	}
 
 	if !cif.IsLite && !cif.IsSmall {
 		// 4.10.  Round-Trip Time Estimation

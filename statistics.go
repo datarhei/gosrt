@@ -106,8 +106,8 @@ type StatisticsInterval struct {
 
 type StatisticsInstantaneous struct {
 	UsPktSendPeriod       float64 // Current minimum time interval between which consecutive packets are sent, in microseconds
-	PktFlowWindow         uint64  // The maximum number of packets that can be "in flight"
-	PktFlightSize         uint64  // The number of packets in flight
+	PktFlowWindow         uint64  // The number of packets the peer's receive buffer has room for, as last reported by the peer (flow window). 0 if unlimited
+	PktFlightSize         uint64  // The number of packets in flight: sent, but not acknowledged yet
 	MsRTT                 float64 // Smoothed round-trip time (SRTT), an exponentially-weighted moving average (EWMA) of an endpoint's RTT samples, in milliseconds
 	MbpsSentRate          float64 // Current transmission bandwidth, in Mbps
 	MbpsRecvRate          float64 // Current receiving bandwidth, in Mbps
@@ -229,7 +229,7 @@ func (c *srtConn) Stats(s *Statistics) {
 	// Instantaneous
 	s.Instantaneous = StatisticsInstantaneous{
 		UsPktSendPeriod:       send.UsPktSndPeriod,
-		PktFlowWindow:         uint64(c.config.FC),
+		PktFlowWindow:         send.PktFlowWindow,
 		PktFlightSize:         send.PktFlightSize,
 		MsRTT:                 c.rtt.RTT() / 1000,
 		MbpsSentRate:          send.MbpsEstimatedSentBandwidth,

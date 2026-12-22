@@ -149,3 +149,112 @@ func TestSendFlush(t *testing.T) {
 	require.Exactly(t, 0, send.packetList.Len())
 	require.Exactly(t, 0, send.lossList.Len())
 }
+
+func mockFlowWindowSend(window uint32, sent *[]uint32) *sender {
+	return NewSender(SendConfig{
+		InitialSequenceNumber: circular.New(0, packet.MAX_SEQUENCENUMBER),
+		DropThreshold:         100,
+		FlowWindow:            window,
+		OnDeliver: func(p packet.Packet) {
+			*sent = append(*sent, p.Header().PacketSequenceNumber.Val())
+		},
+	}).(*sender)
+}
+
+func pushFlowWindowPackets(send *sender, n int, pktTsbpdTime uint64) {
+	addr, _ := net.ResolveIPAddr("ip", "127.0.0.1")
+
+	for range n {
+		p := packet.NewPacket(addr)
+		p.Header().PktTsbpdTime = pktTsbpdTime
+
+		send.Push(p)
+	}
+}
+
+func TestSendFlowWindow(t *testing.T) {
+	sent := []uint32{}
+	send := mockFlowWindowSend(3, &sent)
+	seq := func(n uint32) circular.Number { return circular.New(n, packet.MAX_SEQUENCENUMBER) }
+
+	pushFlowWindowPackets(send, 6, 1)
+
+	// Only as many packets as the receiver has room for are sent
+	send.Tick(1)
+	require.Exactly(t, []uint32{0, 1, 2}, sent)
+	require.Equal(t, uint64(3), send.Stats().PktFlightSize)
+	require.Equal(t, uint64(3), send.Stats().PktFlowWindow)
+
+	// A light ACK shrinks the window by the acknowledged packets, they take up room in the receiver's buffer
+	send.ACK(seq(2))
+	send.Tick(2)
+	require.Exactly(t, []uint32{0, 1, 2}, sent)
+	require.Equal(t, uint64(1), send.Stats().PktFlightSize)
+	require.Equal(t, uint64(1), send.Stats().PktFlowWindow)
+
+	// A full ACK reports the room in the receiver's buffer
+	send.FlowWindow(seq(2), 3)
+	send.Tick(3)
+	require.Exactly(t, []uint32{0, 1, 2, 3, 4}, sent)
+	require.Equal(t, uint64(3), send.Stats().PktFlightSize)
+
+	// An older ACK is ignored
+	send.FlowWindow(seq(1), 100)
+	send.Tick(4)
+	require.Exactly(t, []uint32{0, 1, 2, 3, 4}, sent)
+
+	// The flow window from the handshake is the maximum
+	send.FlowWindow(seq(2), 100)
+	send.Tick(5)
+	require.Exactly(t, []uint32{0, 1, 2, 3, 4}, sent)
+	require.Equal(t, uint64(100), send.Stats().PktFlowWindow)
+}
+
+func TestSendFlowWindowRetransmission(t *testing.T) {
+	sent := []uint32{}
+	send := mockFlowWindowSend(2, &sent)
+	seq := func(n uint32) circular.Number { return circular.New(n, packet.MAX_SEQUENCENUMBER) }
+
+	pushFlowWindowPackets(send, 4, 1)
+
+	send.Tick(1)
+	require.Exactly(t, []uint32{0, 1}, sent)
+
+	// Retransmissions aren't held back by a full window
+	send.NAK([]circular.Number{seq(0), seq(0)})
+	require.Exactly(t, []uint32{0, 1, 0}, sent)
+}
+
+func TestSendFlowWindowDropsTooLate(t *testing.T) {
+	sent := []uint32{}
+	send := mockFlowWindowSend(1, &sent)
+
+	pushFlowWindowPackets(send, 3, 1)
+
+	send.Tick(1)
+	require.Exactly(t, []uint32{0}, sent)
+	require.Equal(t, uint64(3), send.Stats().PktBuf)
+
+	// The sent packet and the packets that have been held back are dropped when they're too late
+	send.Tick(101)
+	require.Exactly(t, []uint32{0}, sent)
+
+	stats := send.Stats()
+	require.Equal(t, uint64(3), stats.PktDrop)
+	require.Equal(t, uint64(0), stats.PktBuf)
+	require.Equal(t, uint64(0), stats.ByteBuf)
+	require.Equal(t, 0, send.packetList.Len())
+	require.Equal(t, 0, send.lossList.Len())
+}
+
+func TestSendFlowWindowUnlimited(t *testing.T) {
+	sent := []uint32{}
+	send := mockFlowWindowSend(0, &sent)
+
+	pushFlowWindowPackets(send, 100, 1)
+
+	send.Tick(1)
+	require.Len(t, sent, 100)
+	require.Equal(t, uint64(100), send.Stats().PktFlightSize)
+	require.Equal(t, uint64(0), send.Stats().PktFlowWindow)
+}

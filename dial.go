@@ -582,6 +582,7 @@ func (dl *dialer) handleHandshake(p packet.Packet) {
 			tsbpdTimeBase:               uint64(time.Since(dl.start).Microseconds()),
 			tsbpdDelay:                  uint64(recvTsbpdDelay) * 1000,
 			peerTsbpdDelay:              uint64(sendTsbpdDelay) * 1000,
+			peerFlowWindow:              cif.MaxFlowWindowSize,
 			initialPacketSequenceNumber: cif.InitialPacketSequenceNumber,
 			crypto:                      dl.crypto,
 			keyBaseEncryption:           packet.EvenKeyEncrypted,

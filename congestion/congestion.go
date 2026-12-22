@@ -66,6 +66,14 @@ type ReceiverDropper interface {
 	Drop(first, last circular.Number)
 }
 
+// SenderFlowWindow is optionally implemented by senders that respect the flow window of the receiver. Existing
+// Sender implementations do not need to implement it.
+type SenderFlowWindow interface {
+	// FlowWindow sets the number of packets the receiver has room for, as reported in a full or small ACK
+	// with the given sequence number. ACK has been called with the same sequence number before.
+	FlowWindow(sequenceNumber circular.Number, packets uint32)
+}
+
 // ReceiverBuffer is optionally implemented by receivers with a bounded receive buffer. Existing Receiver
 // implementations do not need to implement it.
 type ReceiverBuffer interface {
@@ -106,7 +114,8 @@ type SendStats struct {
 	ByteBuf uint64
 	MsBuf   uint64
 
-	PktFlightSize uint64
+	PktFlightSize uint64 // The number of packets that have been sent, but not acknowledged yet
+	PktFlowWindow uint64 // The number of packets the receiver has room for, 0 if unlimited
 
 	UsPktSndPeriod float64 // microseconds
 	BytePayload    uint64
