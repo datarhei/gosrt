@@ -395,6 +395,49 @@ ffplay -f mpegts -transtype live -i "srt://127.0.0.1:6001?streamid=/live/stream&
 You will most likely first see some error messages from `ffplay` because it tries to make sense of the received data until a keyframe arrives. If you
 get more errors during playback, you might increase the receive buffer by adding e.g. `-rcvlatency 1000000` to the command line.
 
+## Receive buffer and flow control
+
+Received packets wait in the receive buffer until they are due for delivery (the latency), and while lost packets are recovered. As in libsrt, the receive buffer is bounded:
+
+- By default, it holds 8192 packets (`congestion.DefaultBufferPackets`, libsrt's default). With a payload of 1316 bytes, that's about 86 Mbit on the way between the arrival and the delivery of the packets.
+- **`ReceiverBufferSize`** (`rcvbuf` in an SRT URL) sets the size in bytes. It's converted into packets of the MSS minus 28 bytes for the IP and UDP headers (1472 bytes with the default MSS of 1500), at least 32 packets, and capped at `FC`.
+- **`FC`** (`fc`) is the flow control window in packets. It must be at least 32, the default is 25600.
+
+Unlike in libsrt, the order in which `ReceiverBufferSize` and `FC` are set doesn't matter.
+
+A packet that doesn't fit into the receive buffer is dropped. If the buffer is empty and a packet is too far ahead to fit into it, receiving can't continue and the connection is closed, as in libsrt ("sequence discrepancy").
+
+The receive buffer must hold the packets of the latency and the round-trip time (RTT):
+
+```
+packets ≈ bitrate / 8 × (latency + RTT) / payload size
+```
+
+For example, a stream of 20 Mbit/s with a latency of 500 ms over a link with an RTT of 100 ms needs about 20,000,000 / 8 × 0.6 s / 1316 bytes ≈ 1140 packets, which the default covers. A stream of 50 Mbit/s with a latency of 2 s needs about 9970 packets, more than the default:
+
+```go
+import (
+    "time"
+
+    "github.com/datarhei/gosrt"
+)
+
+config := srt.DefaultConfig()
+config.Latency = 2 * time.Second
+
+// Room for 12000 packets of 1472 bytes (MSS of 1500 bytes minus 28 bytes for the IP and UDP headers)
+config.ReceiverBufferSize = 12000 * 1472
+```
+
+The same in an SRT URL: `srt://127.0.0.1:6000?latency=2000&rcvbuf=17664000`.
+
+A receive buffer that is too small shows in the statistics of the connection:
+
+- `Accumulated.PktRecvBufferFull` counts the packets that didn't fit into the receive buffer. They are also counted in `Accumulated.PktRecvDrop`.
+- `Instantaneous.PktRecvBuf` is the number of packets in the receive buffer, `Instantaneous.PktRecvBufSize` its capacity, and `Instantaneous.ByteAvailRecvBuf` the available space in bytes (available packets times the MSS, as in libsrt).
+
+The first packet that doesn't fit is also logged on the topic `data:recv:bufferfull`, later ones at most every 10 seconds (see [Logging](#logging)).
+
 ## Logging
 
 This SRT module has a built-in logging facility for debugging purposes. Check the `Logger` interface and the `NewLogger(topics []string)` function. Because logging everything would be too much output if you wonly want to debug something specific, you have the possibility to limit the logging to specific areas like everything regarding a connection or only the handshake. That's why there are various topics.
@@ -457,6 +500,7 @@ control:send:NAK:dump
 control:send:keepalive:dump
 control:send:shutdown:cif
 control:send:shutdown:dump
+data:recv:bufferfull
 data:recv:dump
 data:recv:undecrypted
 data:send:dump
