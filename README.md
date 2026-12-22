@@ -403,7 +403,7 @@ Received packets wait in the receive buffer until they are due for delivery (the
 - **`ReceiverBufferSize`** (`rcvbuf` in an SRT URL) sets the size in bytes. It's converted into packets of the MSS minus 28 bytes for the IP and UDP headers (1472 bytes with the default MSS of 1500), at least 32 packets, and capped at `FC`.
 - **`FC`** (`fc`) is the flow control window in packets. It must be at least 32, the default is 25600.
 
-Unlike in libsrt, the order in which `ReceiverBufferSize` and `FC` are set doesn't matter.
+Unlike in libsrt, the order in which `ReceiverBufferSize` and `FC` are set doesn't matter. `SendBufferSize` (`sndbuf`) is accepted for compatibility with libsrt, but it has no effect: the sender's buffer is bounded by time, because packets that can't be delivered in time anymore are dropped.
 
 A packet that doesn't fit into the receive buffer is dropped. If the buffer is empty and a packet is too far ahead to fit into it, receiving can't continue and the connection is closed, as in libsrt ("sequence discrepancy").
 

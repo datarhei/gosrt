@@ -162,7 +162,9 @@ type Config struct {
 	// SRTO_RCVLATENCY
 	ReceiverLatency time.Duration
 
-	// Sender buffer size. Bytes.
+	// Sender buffer size. Bytes. It's accepted for compatibility with libsrt, e.g. in an SRT URL, but it has no
+	// effect: the sender's buffer is bounded by time, because packets that can't be delivered in time anymore
+	// are dropped.
 	// SRTO_SNDBUF
 	SendBufferSize uint32
 
