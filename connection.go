@@ -365,9 +365,18 @@ func newSRTConn(config srtConnConfig) *srtConn {
 		PeriodicNAKInterval:   20_000,
 		MaxDropDistance:       c.config.FC,
 		ReorderTolerance:      c.config.LossMaxTTL,
+		BufferPackets:         c.config.receiveBufferPackets(),
 		OnSendACK:             c.sendACK,
 		OnSendNAK:             c.sendNAK,
 		OnDeliver:             c.deliver,
+		OnSequenceDiscrepancy: func(seq circular.Number) {
+			c.log("connection:close", func() string {
+				return fmt.Sprintf("sequence discrepancy: packet %d doesn't fit into the empty receive buffer", seq.Val())
+			})
+
+			// The receiver calls this with its lock held, and close() flushes the receiver
+			go c.close()
+		},
 	})
 
 	// 4.6.  Too-Late Packet Drop -> 125% of SRT latency, at least 1 second

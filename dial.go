@@ -553,19 +553,20 @@ func (dl *dialer) handleHandshake(p packet.Packet) {
 
 		// If the peer has a smaller MTU size, adjust to it
 		if cif.MaxTransmissionUnitSize < dl.config.MSS {
-			dl.config.MSS = cif.MaxTransmissionUnitSize
-			dl.config.PayloadSize = dl.config.MSS - SRT_HEADER_SIZE - UDP_HEADER_SIZE
-
-			if dl.config.PayloadSize < MIN_PAYLOAD_SIZE {
+			// Checked before the MSS is used, because the sizes derived from it are unsigned and would wrap around
+			if cif.MaxTransmissionUnitSize < MIN_MSS_SIZE {
 				dl.sendShutdown(cif.SRTSocketId)
 
 				dl.connChan <- connResponse{
 					conn: nil,
-					err:  fmt.Errorf("effective MSS too small (%d bytes) to fit the minimal payload size (%d bytes)", dl.config.MSS, MIN_PAYLOAD_SIZE),
+					err:  fmt.Errorf("effective MSS too small (%d bytes) to fit the minimal payload size (%d bytes)", cif.MaxTransmissionUnitSize, MIN_PAYLOAD_SIZE),
 				}
 
 				return
 			}
+
+			dl.config.MSS = cif.MaxTransmissionUnitSize
+			dl.config.PayloadSize = dl.config.MSS - SRT_HEADER_SIZE - UDP_HEADER_SIZE
 		}
 
 		// Create a new connection

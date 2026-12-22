@@ -166,7 +166,9 @@ func TestDropValidationAndStaleRequests(t *testing.T) {
 
 func TestDropMetadataBoundMergeAndFlush(t *testing.T) {
 	r := dropReceiver(0)
+	r.bufferPackets = 25600 // Room for a packet 10000 ahead, past the default buffer size
 	r.Push(dropPacket(10000))
+	require.Equal(t, 1, r.packetList.Len())
 	for i := uint32(0); i < maxDropRanges; i++ {
 		r.Drop(dropSeq(2*i+2), dropSeq(2*i+2))
 	}

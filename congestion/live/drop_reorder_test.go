@@ -82,6 +82,7 @@ func TestDropRemovesExpiredFreshLossAtZeroTolerance(t *testing.T) {
 
 func TestRejectedDropPreservesFreshLoss(t *testing.T) {
 	r := reorderDropReceiver(0, 5)
+	r.bufferPackets = 25600 // Room for a packet 10000 ahead, past the default buffer size
 	r.Push(dropPacket(10000))
 	for n := uint32(0); n < maxDropRanges; n++ {
 		r.Drop(dropSeq(2*n+2), dropSeq(2*n+2))
