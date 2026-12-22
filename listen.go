@@ -387,7 +387,7 @@ func (ln *listener) Close() {
 			if conn == nil {
 				continue
 			}
-			conn.close()
+			conn.close(ErrClosed)
 		}
 		ln.lock.RUnlock()
 

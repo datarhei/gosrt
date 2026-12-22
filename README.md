@@ -405,7 +405,7 @@ Received packets wait in the receive buffer until they are due for delivery (the
 
 Unlike in libsrt, the order in which `ReceiverBufferSize` and `FC` are set doesn't matter. `SendBufferSize` (`sndbuf`) is accepted for compatibility with libsrt, but it has no effect: the sender's buffer is bounded by time, because packets that can't be delivered in time anymore are dropped.
 
-A packet that doesn't fit into the receive buffer is dropped. If the buffer is empty and a packet is too far ahead to fit into it, receiving can't continue and the connection is closed, as in libsrt ("sequence discrepancy").
+A packet that doesn't fit into the receive buffer is dropped. If the buffer is empty and a packet is too far ahead to fit into it, receiving can't continue and the connection is closed, as in libsrt ("sequence discrepancy"). `Conn.CloseReason()` then returns `srt.ErrSequenceDiscrepancy`.
 
 The receive buffer must hold the packets of the latency and the round-trip time (RTT):
 

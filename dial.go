@@ -731,6 +731,17 @@ func (dl *dialer) StreamId() string {
 	return dl.conn.StreamId()
 }
 
+func (dl *dialer) CloseReason() error {
+	dl.connLock.RLock()
+	defer dl.connLock.RUnlock()
+
+	if dl.conn == nil {
+		return nil
+	}
+
+	return dl.conn.CloseReason()
+}
+
 func (dl *dialer) Version() uint32 {
 	dl.connLock.RLock()
 	defer dl.connLock.RUnlock()

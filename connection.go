@@ -3,6 +3,7 @@ package srt
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -69,7 +70,35 @@ type Conn interface {
 
 	// Version returns the connection version, either 4 or 5. With version 4, the streamid is not available
 	Version() uint32
+
+	// CloseReason returns why the connection has been closed, or nil if it's still open. Read and Write return
+	// io.EOF after the connection has been closed, whatever the reason. The reason is one of ErrClosed,
+	// ErrPeerShutdown, ErrPeerIdleTimeout, ErrSequenceDiscrepancy, ErrKeyMaterial, or ErrHandshake, possibly
+	// wrapped with more details. Use errors.Is to check for it.
+	CloseReason() error
 }
+
+// The reasons why a connection has been closed, see Conn.CloseReason.
+var (
+	// ErrClosed means the connection has been closed locally, with Close or by closing its listener or dialer.
+	ErrClosed = errors.New("srt: connection closed")
+
+	// ErrPeerShutdown means the peer has closed the connection.
+	ErrPeerShutdown = errors.New("srt: connection closed by the peer")
+
+	// ErrPeerIdleTimeout means nothing has been received from the peer for longer than the PeerIdleTimeout.
+	ErrPeerIdleTimeout = errors.New("srt: peer idle timeout")
+
+	// ErrSequenceDiscrepancy means a packet arrived that was too far ahead to fit into the empty receive buffer,
+	// so receiving couldn't continue.
+	ErrSequenceDiscrepancy = errors.New("srt: sequence discrepancy")
+
+	// ErrKeyMaterial means the exchange of the encryption keys failed, e.g. because the passphrases differ.
+	ErrKeyMaterial = errors.New("srt: key material exchange failed")
+
+	// ErrHandshake means the peer's handshake extension wasn't acceptable (HSv4).
+	ErrHandshake = errors.New("srt: handshake extension rejected")
+)
 
 type rtt struct {
 	rtt    float64 // microseconds
@@ -160,6 +189,9 @@ type srtConn struct {
 	now func() time.Time
 
 	shutdownOnce sync.Once
+
+	closeReason     error // see CloseReason
+	closeReasonLock sync.Mutex
 
 	socketId     uint32
 	peerSocketId uint32
@@ -365,7 +397,7 @@ func newSRTConn(config srtConnConfig) *srtConn {
 		c.log("connection:close", func() string {
 			return fmt.Sprintf("no more data received from peer for %s. shutting down", c.config.PeerIdleTimeout)
 		})
-		go c.close()
+		go c.close(ErrPeerIdleTimeout)
 	})
 
 	c.tick = 10 * time.Millisecond
@@ -394,7 +426,7 @@ func newSRTConn(config srtConnConfig) *srtConn {
 			})
 
 			// The receiver calls this with its lock held, and close() flushes the receiver
-			go c.close()
+			go c.close(ErrSequenceDiscrepancy)
 		},
 		OnBufferFull: c.logBufferFull,
 	})
@@ -478,6 +510,13 @@ func (c *srtConn) StreamId() string {
 
 func (c *srtConn) Version() uint32 {
 	return c.version
+}
+
+func (c *srtConn) CloseReason() error {
+	c.closeReasonLock.Lock()
+	defer c.closeReasonLock.Unlock()
+
+	return c.closeReason
 }
 
 // ticker invokes the congestion control in regular intervals with
@@ -1103,7 +1142,7 @@ func (c *srtConn) handleShutdown(p packet.Packet) {
 	c.statistics.pktRecvShutdown++
 	c.statisticsLock.Unlock()
 
-	go c.close()
+	go c.close(ErrPeerShutdown)
 }
 
 // handleACK forwards the acknowledge sequence number to the congestion control and
@@ -1270,35 +1309,35 @@ func (c *srtConn) handleHSRequest(p packet.Packet) {
 	// Check for version
 	if cif.SRTVersion < 0x010200 || cif.SRTVersion >= 0x010300 {
 		c.log("control:recv:HSReq:error", func() string { return fmt.Sprintf("unsupported version: %#08x", cif.SRTVersion) })
-		c.close()
+		c.close(fmt.Errorf("%w: %s", ErrHandshake, fmt.Sprintf("unsupported version: %#08x", cif.SRTVersion)))
 		return
 	}
 
 	// Check the required SRT flags
 	if !cif.SRTFlags.TSBPDSND {
 		c.log("control:recv:HSRes:error", func() string { return "TSBPDSND flag must be set" })
-		c.close()
+		c.close(fmt.Errorf("%w: %s", ErrHandshake, "TSBPDSND flag must be set"))
 
 		return
 	}
 
 	if !cif.SRTFlags.TLPKTDROP {
 		c.log("control:recv:HSRes:error", func() string { return "TLPKTDROP flag must be set" })
-		c.close()
+		c.close(fmt.Errorf("%w: %s", ErrHandshake, "TLPKTDROP flag must be set"))
 
 		return
 	}
 
 	if !cif.SRTFlags.CRYPT {
 		c.log("control:recv:HSRes:error", func() string { return "CRYPT flag must be set" })
-		c.close()
+		c.close(fmt.Errorf("%w: %s", ErrHandshake, "CRYPT flag must be set"))
 
 		return
 	}
 
 	if !cif.SRTFlags.REXMITFLG {
 		c.log("control:recv:HSRes:error", func() string { return "REXMITFLG flag must be set" })
-		c.close()
+		c.close(fmt.Errorf("%w: %s", ErrHandshake, "REXMITFLG flag must be set"))
 
 		return
 	}
@@ -1313,17 +1352,17 @@ func (c *srtConn) handleHSRequest(p packet.Packet) {
 	// These flag was introduced in HSv5 and should not be set in HSv4
 	if cif.SRTFlags.STREAM {
 		c.log("control:recv:HSReq:error", func() string { return "STREAM flag is set" })
-		c.close()
+		c.close(fmt.Errorf("%w: %s", ErrHandshake, "STREAM flag is set"))
 		return
 	}
 
 	if cif.SRTFlags.PACKET_FILTER && len(c.config.PacketFilter) == 0 {
 		c.log("control:recv:HSReq:error", func() string { return "Peer set PACKET_FILTER but local does not support it" })
-		c.close()
+		c.close(fmt.Errorf("%w: %s", ErrHandshake, "Peer set PACKET_FILTER but local does not support it"))
 		return
 	} else if !cif.SRTFlags.PACKET_FILTER && len(c.config.PacketFilter) > 0 {
 		c.log("control:recv:HSReq:error", func() string { return "Local requires PACKET_FILTER but peer did not set it" })
-		c.close()
+		c.close(fmt.Errorf("%w: %s", ErrHandshake, "Local requires PACKET_FILTER but peer did not set it"))
 		return
 	}
 
@@ -1368,7 +1407,7 @@ func (c *srtConn) handleHSResponse(p packet.Packet) {
 	// Check for version
 	if cif.SRTVersion < 0x010200 || cif.SRTVersion >= 0x010300 {
 		c.log("control:recv:HSRes:error", func() string { return fmt.Sprintf("unsupported version: %#08x", cif.SRTVersion) })
-		c.close()
+		c.close(fmt.Errorf("%w: %s", ErrHandshake, fmt.Sprintf("unsupported version: %#08x", cif.SRTVersion)))
 		return
 	}
 
@@ -1378,28 +1417,28 @@ func (c *srtConn) handleHSResponse(p packet.Packet) {
 	// Check the required SRT flags
 	if !cif.SRTFlags.TSBPDRCV {
 		c.log("control:recv:HSRes:error", func() string { return "TSBPDRCV flag must be set" })
-		c.close()
+		c.close(fmt.Errorf("%w: %s", ErrHandshake, "TSBPDRCV flag must be set"))
 
 		return
 	}
 
 	if !cif.SRTFlags.TLPKTDROP {
 		c.log("control:recv:HSRes:error", func() string { return "TLPKTDROP flag must be set" })
-		c.close()
+		c.close(fmt.Errorf("%w: %s", ErrHandshake, "TLPKTDROP flag must be set"))
 
 		return
 	}
 
 	if !cif.SRTFlags.CRYPT {
 		c.log("control:recv:HSRes:error", func() string { return "CRYPT flag must be set" })
-		c.close()
+		c.close(fmt.Errorf("%w: %s", ErrHandshake, "CRYPT flag must be set"))
 
 		return
 	}
 
 	if !cif.SRTFlags.REXMITFLG {
 		c.log("control:recv:HSRes:error", func() string { return "REXMITFLG flag must be set" })
-		c.close()
+		c.close(fmt.Errorf("%w: %s", ErrHandshake, "REXMITFLG flag must be set"))
 
 		return
 	}
@@ -1407,17 +1446,17 @@ func (c *srtConn) handleHSResponse(p packet.Packet) {
 	// These flag was introduced in HSv5 and should not be set in HSv4
 	if cif.SRTFlags.STREAM {
 		c.log("control:recv:HSReq:error", func() string { return "STREAM flag is set" })
-		c.close()
+		c.close(fmt.Errorf("%w: %s", ErrHandshake, "STREAM flag is set"))
 		return
 	}
 
 	if cif.SRTFlags.PACKET_FILTER && len(c.config.PacketFilter) == 0 {
 		c.log("control:recv:HSRes:error", func() string { return "Peer set PACKET_FILTER but local does not support it" })
-		c.close()
+		c.close(fmt.Errorf("%w: %s", ErrHandshake, "Peer set PACKET_FILTER but local does not support it"))
 		return
 	} else if !cif.SRTFlags.PACKET_FILTER && len(c.config.PacketFilter) > 0 {
 		c.log("control:recv:HSRes:error", func() string { return "Local requires PACKET_FILTER but peer did not set it" })
-		c.close()
+		c.close(fmt.Errorf("%w: %s", ErrHandshake, "Local requires PACKET_FILTER but peer did not set it"))
 		return
 	}
 
@@ -1458,7 +1497,7 @@ func (c *srtConn) handleKMRequest(p packet.Packet) {
 		if err != nil {
 			c.log("control:recv:KMReq:error", func() string { return fmt.Sprintf("crypto: %s", err) })
 			c.cryptoLock.Unlock()
-			c.close()
+			c.close(fmt.Errorf("%w: crypto: %s", ErrKeyMaterial, err))
 			return
 		}
 
@@ -1537,12 +1576,15 @@ func (c *srtConn) handleKMResponse(p packet.Packet) {
 		c.stopKMRequests()
 
 		if cif.Error != 0 {
+			reason := ErrKeyMaterial
 			if cif.Error == packet.KM_NOSECRET {
 				c.log("control:recv:KMRes:error", func() string { return "peer didn't enabled encryption" })
+				reason = fmt.Errorf("%w: peer didn't enable encryption", ErrKeyMaterial)
 			} else if cif.Error == packet.KM_BADSECRET {
 				c.log("control:recv:KMRes:error", func() string { return "peer has a different passphrase" })
+				reason = fmt.Errorf("%w: peer has a different passphrase", ErrKeyMaterial)
 			}
-			c.close()
+			c.close(reason)
 			return
 		}
 	}
@@ -1859,15 +1901,20 @@ func (c *srtConn) sendKMRequest(key packet.PacketEncryption) {
 
 // Close closes the connection.
 func (c *srtConn) Close() error {
-	c.close()
+	c.close(ErrClosed)
 
 	return nil
 }
 
-// close closes the connection.
-func (c *srtConn) close() {
-
+// close closes the connection for the given reason. Only the first close counts, later ones are ignored.
+func (c *srtConn) close(reason error) {
 	c.shutdownOnce.Do(func() {
+		c.closeReasonLock.Lock()
+		c.closeReason = reason
+		c.closeReasonLock.Unlock()
+
+		c.log("connection:close", func() string { return fmt.Sprintf("closing: %s", reason) })
+
 		c.log("connection:close", func() string { return "stopping peer idle timeout" })
 
 		c.peerIdleTimeout.Stop()
