@@ -70,7 +70,6 @@ Bugs that exist on `main` and are not fixed yet:
 
 - HSv4: `sendHSRequests` and `sendKMRequests` send the HSREQ/KMREQ only once and never repeat them.
 - Dialer: the induction handshake is never retransmitted. After a failed `crypto.New`, `handleHandshake` doesn't return. Duplicate handshake responses can block the dialer's reader or create a second connection.
-- Listener: a repeated conclusion from a known caller is dropped silently, so a lost conclusion response is never resent (libsrt resends it).
 - `handleKeepAlive` echoes every KEEPALIVE back, which would ping-pong between two peers that both echo.
 - `handleACKACK` prunes old ACK numbers with a plain `<`, which isn't wrap-aware.
 - The live sender retransmits NAKed packets in reverse order, and the message number is always 1.
