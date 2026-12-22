@@ -17,7 +17,6 @@ type ReceiveConfig struct {
 	InitialSequenceNumber circular.Number
 	PeriodicACKInterval   uint64 // microseconds
 	PeriodicNAKInterval   uint64 // microseconds
-	MaxDropDistance       uint32 // packets ahead of ACK; zero uses the default FC window
 	ReorderTolerance      uint32 // packets, max. reorder tolerance (SRTO_LOSSMAXTTL)
 	BufferPackets         uint32 // packets, size of the receive buffer (SRTO_RCVBUF); zero uses libsrt's default
 	OnSendACK             func(seq circular.Number, light bool)
@@ -43,7 +42,6 @@ type receiver struct {
 	packetList                  *list.List
 	dropped                     map[uint32]struct{} // sequence numbers of packets in packetList that are dropped
 	dropRanges                  []dropRange
-	maxDropDistance             uint32
 	bufferPackets               uint32 // packets
 	lock                        sync.RWMutex
 
@@ -98,7 +96,6 @@ func NewReceiver(config ReceiveConfig) congestion.Receiver {
 		lastDeliveredSequenceNumber: config.InitialSequenceNumber.Dec(),
 		packetList:                  list.New(),
 		dropped:                     map[uint32]struct{}{},
-		maxDropDistance:             config.MaxDropDistance,
 		bufferPackets:               config.BufferPackets,
 
 		periodicACKInterval: config.PeriodicACKInterval,
@@ -113,10 +110,6 @@ func NewReceiver(config ReceiveConfig) congestion.Receiver {
 		deliver:               config.OnDeliver,
 		onSequenceDiscrepancy: config.OnSequenceDiscrepancy,
 		onBufferFull:          config.OnBufferFull,
-	}
-
-	if r.maxDropDistance == 0 || r.maxDropDistance >= packet.MAX_SEQUENCENUMBER/2 {
-		r.maxDropDistance = 25600
 	}
 
 	if r.bufferPackets == 0 {

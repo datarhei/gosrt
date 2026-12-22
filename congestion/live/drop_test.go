@@ -145,8 +145,8 @@ func TestDropFutureRangeFollowsOutOfOrderData(t *testing.T) {
 
 func TestDropValidationAndStaleRequests(t *testing.T) {
 	r := dropReceiver(100)
-	r.maxDropDistance = 32
-	for _, bounds := range [][2]uint32{{90, 99}, {100, 99}, {100, 132}, {100, 1 << 30}, {100, 100 + packet.MAX_SEQUENCENUMBER/2}} {
+	r.bufferPackets = 34 // The last sequence number in the buffer is 132
+	for _, bounds := range [][2]uint32{{90, 99}, {100, 99}, {133, 140}, {100, 100 + packet.MAX_SEQUENCENUMBER/2}} {
 		r.Drop(dropSeq(bounds[0]), dropSeq(bounds[1]))
 		require.Empty(t, r.dropRanges)
 		require.Equal(t, dropSeq(99), r.maxSeenSequenceNumber)
@@ -158,10 +158,44 @@ func TestDropValidationAndStaleRequests(t *testing.T) {
 	r.Tick(40)
 	require.Equal(t, dropSeq(102), r.lastACKSequenceNumber)
 	require.Empty(t, r.dropRanges)
-	for _, window := range []uint32{0, packet.MAX_SEQUENCENUMBER / 2, 1 << 30, ^uint32(0)} {
-		r := NewReceiver(ReceiveConfig{MaxDropDistance: window}).(*receiver)
-		require.Equal(t, uint32(25600), r.maxDropDistance)
+}
+
+func TestDropIsLimitedToTheReceiveBuffer(t *testing.T) {
+	// As in libsrt, a range that reaches past the end of the receive buffer is cut off at its end
+	r := dropReceiver(100)
+	r.bufferPackets = 34 // The last sequence number in the buffer is 132
+	r.Drop(dropSeq(120), dropSeq(140))
+	require.Equal(t, []dropRange{{dropSeq(120), dropSeq(132)}}, r.dropRanges)
+
+	// A range that starts past the end of the receive buffer is ignored
+	r.Drop(dropSeq(133), dropSeq(135))
+	require.Equal(t, []dropRange{{dropSeq(120), dropSeq(132)}}, r.dropRanges)
+
+	// So is the part of a range that reaches far ahead
+	r.Drop(dropSeq(100), dropSeq(1<<30))
+	require.Equal(t, []dropRange{{dropSeq(100), dropSeq(132)}}, r.dropRanges)
+
+	// Acknowledged packets that haven't been delivered yet take up room in the receive buffer
+	r = dropReceiver(100)
+	r.bufferPackets = 34
+	for i := uint32(100); i < 110; i++ {
+		r.Push(dropPacket(i))
 	}
+	r.Tick(10)
+	require.Equal(t, dropSeq(109), r.lastACKSequenceNumber)
+	r.Drop(dropSeq(120), dropSeq(140))
+	require.Equal(t, []dropRange{{dropSeq(120), dropSeq(132)}}, r.dropRanges)
+
+	// The whole buffer is acknowledged, nothing can be dropped
+	r = dropReceiver(100)
+	r.bufferPackets = 4
+	for i := uint32(100); i < 103; i++ {
+		r.Push(dropPacket(i))
+	}
+	r.Tick(10)
+	require.Equal(t, dropSeq(102), r.lastACKSequenceNumber)
+	r.Drop(dropSeq(103), dropSeq(104))
+	require.Empty(t, r.dropRanges)
 }
 
 func TestDropMetadataBoundMergeAndFlush(t *testing.T) {

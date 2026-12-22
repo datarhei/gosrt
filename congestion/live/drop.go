@@ -29,7 +29,7 @@ func (r *receiver) Drop(first, last circular.Number) {
 		return
 	}
 	end := sequenceDistance(r.lastACKSequenceNumber, last)
-	if end == 0 || end >= 1<<30 || end > r.maxDropDistance {
+	if end == 0 || end >= 1<<30 {
 		return
 	}
 	start := sequenceDistance(r.lastACKSequenceNumber, first)
@@ -39,6 +39,22 @@ func (r *receiver) Drop(first, last circular.Number) {
 	}
 	if start > end {
 		return
+	}
+
+	// As in libsrt, only the part of the range that is within the receive buffer is taken into account. The
+	// buffer spans bufferPackets sequence numbers, starting with the next packet to deliver, and one of them
+	// always stays free. limit is the last sequence number in the buffer, relative to the ACK point.
+	acknowledged := sequenceDistance(r.lastDeliveredSequenceNumber, r.lastACKSequenceNumber)
+	if acknowledged+1 >= r.bufferPackets {
+		return
+	}
+	limit := r.bufferPackets - 1 - acknowledged
+	if start > limit {
+		return
+	}
+	if end > limit {
+		last = r.lastACKSequenceNumber.Add(limit)
+		end = limit
 	}
 
 	i := 0
