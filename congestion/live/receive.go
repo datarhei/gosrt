@@ -12,9 +12,6 @@ import (
 	"github.com/datarhei/gosrt/packet"
 )
 
-// defaultBufferPackets is the size of the receive buffer in packets if none is given, as libsrt's DEF_BUFFER_SIZE.
-const defaultBufferPackets = 8192
-
 // ReceiveConfig is the configuration for the liveRecv congestion control
 type ReceiveConfig struct {
 	InitialSequenceNumber circular.Number
@@ -116,7 +113,7 @@ func NewReceiver(config ReceiveConfig) congestion.Receiver {
 	}
 
 	if r.bufferPackets == 0 {
-		r.bufferPackets = defaultBufferPackets
+		r.bufferPackets = congestion.DefaultBufferPackets
 	}
 
 	if r.sendACK == nil {
@@ -302,7 +299,7 @@ func (r *receiver) push(pkt packet.Packet, dropped bool) {
 	// to deliver, and one of them always stays free. A packet past its end doesn't fit and is dropped,
 	// before it can move maxSeen or register a loss. Otherwise a peer could make the buffer grow without
 	// bounds, e.g. with a timestamp far in the future that blocks the delivery of all packets behind it.
-	// As in libsrt, the dropped packet isn't counted in any statistic.
+	// The packet has already been counted as received above. As in libsrt, it isn't counted as dropped.
 	if sequenceDistance(r.lastDeliveredSequenceNumber, pkt.Header().PacketSequenceNumber) >= r.bufferPackets {
 		if r.packetList.Len() == 0 {
 			// The sequence numbers jumped further than the buffer reaches, which can't be recovered from.

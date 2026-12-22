@@ -7,6 +7,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/datarhei/gosrt/congestion"
 	"github.com/datarhei/gosrt/fec"
 )
 
@@ -24,7 +25,7 @@ const (
 	SRT_VERSION         = 0x010401
 
 	// Receive buffer size in packets if ReceiverBufferSize is 0, as libsrt's DEF_BUFFER_SIZE
-	DEFAULT_RCVBUF_PACKETS = 8192
+	DEFAULT_RCVBUF_PACKETS = congestion.DefaultBufferPackets
 )
 
 // Config is the configuration for a SRT connection

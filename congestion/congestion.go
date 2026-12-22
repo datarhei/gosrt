@@ -6,6 +6,9 @@ import (
 	"github.com/datarhei/gosrt/packet"
 )
 
+// DefaultBufferPackets is the size of the receive buffer in packets if none is given, as libsrt's DEF_BUFFER_SIZE.
+const DefaultBufferPackets = 8192
+
 // Sender is the sending part of the congestion control
 type Sender interface {
 	// Stats returns sender statistics.
