@@ -610,9 +610,19 @@ func (c *srtConn) Write(b []byte) (int, error) {
 		return 0, os.ErrDeadlineExceeded
 	}
 
+	// A closed connection doesn't take any data anymore. It's checked here and before every packet, because
+	// the select below picks randomly among the cases that are ready, and the write queue usually has room.
+	if c.ctx.Err() != nil {
+		return 0, io.EOF
+	}
+
 	c.writeBuffer.Write(b)
 
 	for {
+		if c.ctx.Err() != nil {
+			return 0, io.EOF
+		}
+
 		n, err := c.writeBuffer.Read(c.writeData)
 		if err != nil {
 			return 0, err

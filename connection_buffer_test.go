@@ -1,6 +1,7 @@
 package srt
 
 import (
+	"io"
 	"net"
 	"sync/atomic"
 	"testing"
@@ -203,4 +204,21 @@ func TestConnectionReceiveBufferStats(t *testing.T) {
 	}, time.Second, 10*time.Millisecond)
 	require.Equal(t, uint64(31), stats().PktRecvBufSize)
 	require.Equal(t, uint64(1), stats().PktRecvBuf)
+}
+
+func TestConnectionWriteAfterClose(t *testing.T) {
+	b := newBufferTestConn(t, DefaultConfig())
+
+	n, err := b.c.Write([]byte("payload"))
+	require.NoError(t, err)
+	require.Equal(t, 7, n)
+
+	b.c.Close()
+
+	// A closed connection doesn't take any data anymore, every time
+	for range 100 {
+		n, err := b.c.Write([]byte("payload"))
+		require.Equal(t, io.EOF, err)
+		require.Equal(t, 0, n)
+	}
 }
