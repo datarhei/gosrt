@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -643,11 +644,15 @@ func TestListenMultipleIPs(t *testing.T) {
 	<-serverDone
 }
 
-func TestListenAcceptAndDiscardRepeatedHandshakes(t *testing.T) {
+// TestListenAcceptAndResendConclusionResponse: a caller repeats its conclusion handshake if the response got lost.
+// As in libsrt, the listener sends the response of the connection it already accepted again, and doesn't create
+// a second connection.
+func TestListenAcceptAndResendConclusionResponse(t *testing.T) {
 	ln, err := Listen("srt", "127.0.0.1:6003", DefaultConfig())
 	require.NoError(t, err)
 
-	singleReqAccepted := make(chan struct{})
+	var accepted atomic.Int32
+	firstAccepted := make(chan struct{})
 
 	listenDone := make(chan struct{})
 	defer func() { <-listenDone }()
@@ -667,7 +672,9 @@ func TestListenAcceptAndDiscardRepeatedHandshakes(t *testing.T) {
 			require.NoError(t, err)
 			defer conn.Close()
 
-			close(singleReqAccepted)
+			if accepted.Add(1) == 1 {
+				close(firstAccepted)
+			}
 		}
 	}()
 
@@ -760,13 +767,15 @@ func TestListenAcceptAndDiscardRepeatedHandshakes(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, packet.HSTYPE_CONCLUSION, recvcif.HandshakeType)
 	require.False(t, recvcif.IsRequest)
+	socketId := recvcif.SRTSocketId
 
-	<-singleReqAccepted
+	<-firstAccepted
 
-	// write conclusion request, again
+	// write conclusion request, again, as if the response got lost
 	_, err = conn.Write(buf.Bytes())
 	require.NoError(t, err)
 
+	// The response of the accepted connection is sent again
 	_ = conn.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
 	n, err = conn.Read(inbuf)
 	require.NoError(t, err)
@@ -777,6 +786,10 @@ func TestListenAcceptAndDiscardRepeatedHandshakes(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, packet.HSTYPE_CONCLUSION, recvcif.HandshakeType)
 	require.False(t, recvcif.IsRequest)
+	require.Equal(t, socketId, recvcif.SRTSocketId, "the response is from another connection")
+
+	// No second connection is accepted
+	require.Never(t, func() bool { return accepted.Load() > 1 }, 200*time.Millisecond, 10*time.Millisecond)
 }
 
 func TestListenDualStackWildcardAcceptsIPv4(t *testing.T) {
