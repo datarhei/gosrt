@@ -60,7 +60,7 @@ docker:
 
 ## logtopics: Extract all logging topics
 logtopics:
-	grep -ERho 'log\("([^"]+)' *.go | sed -E -e 's/log\("//' | sort -u
+	grep -ERho '(log|logger\.Print)\("([^"]+)' *.go | sed -E -e 's/^.*\("//' | sort -u
 
 .PHONY: help test fuzz vet fmt vendor commit coverage lint client server update logtopics
 
