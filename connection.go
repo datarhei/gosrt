@@ -464,14 +464,19 @@ func newSRTConn(config srtConnConfig) *srtConn {
 		c.statistics.headerSize += 40 // 40 bytes IPv6 header
 	}
 
+	// HSv4: the caller sends the handshake extension and the key material after the handshake. A listener never
+	// sends them, but a peer may still send it a response, so the stop functions must always be set.
+	c.stopHSRequests = func() {}
+	c.stopKMRequests = func() {}
+
 	if c.version == 4 && c.isCaller {
 		var hsrequestsCtx context.Context
-		hsrequestsCtx, c.stopHSRequests = context.WithCancel(context.Background())
+		hsrequestsCtx, c.stopHSRequests = context.WithCancel(c.ctx)
 		go c.sendHSRequests(hsrequestsCtx)
 
 		if c.crypto != nil {
 			var kmrequestsCtx context.Context
-			kmrequestsCtx, c.stopKMRequests = context.WithCancel(context.Background())
+			kmrequestsCtx, c.stopKMRequests = context.WithCancel(c.ctx)
 			go c.sendKMRequests(kmrequestsCtx)
 		}
 	}
@@ -1588,7 +1593,11 @@ func (c *srtConn) handleKMResponse(p packet.Packet) {
 				c.log("control:recv:KMRes:error", func() string { return "peer has a different passphrase" })
 				reason = fmt.Errorf("%w: peer has a different passphrase", ErrKeyMaterial)
 			}
-			c.close(reason)
+			// As in libsrt, without EnforcedEncryption the failed key exchange is only reported
+			if c.config.EnforcedEncryption {
+				c.close(reason)
+			}
+
 			return
 		}
 	}
@@ -1815,15 +1824,23 @@ func (c *srtConn) sendACKACK(ackSequence uint32) {
 	c.pop(p)
 }
 
+// hsv4RequestInterval is the interval in which the HSv4 handshake extension and key material requests are repeated
+// until the peer responds.
+const hsv4RequestInterval = 500 * time.Millisecond
+
+// sendHSRequests sends the HSv4 handshake extension request until the peer responds (see stopHSRequests) or the
+// connection is closed.
 func (c *srtConn) sendHSRequests(ctx context.Context) {
-	ticker := time.NewTicker(500 * time.Millisecond)
+	ticker := time.NewTicker(hsv4RequestInterval)
 	defer ticker.Stop()
 
-	select {
-	case <-ctx.Done():
-		return
-	case <-ticker.C:
-		c.sendHSRequest()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			c.sendHSRequest()
+		}
 	}
 }
 
@@ -1860,15 +1877,36 @@ func (c *srtConn) sendHSRequest() {
 	c.pop(p)
 }
 
+// sendKMRequests sends the HSv4 key material request until the peer responds (see stopKMRequests) or the connection
+// is closed. As in libsrt, it gives up after the connection timeout, and with EnforcedEncryption it closes the
+// connection, because the peer can't decrypt the data.
 func (c *srtConn) sendKMRequests(ctx context.Context) {
-	ticker := time.NewTicker(500 * time.Millisecond)
+	ticker := time.NewTicker(hsv4RequestInterval)
 	defer ticker.Stop()
 
-	select {
-	case <-ctx.Done():
-		return
-	case <-ticker.C:
+	start := time.Now()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+
+		if time.Since(start) >= c.config.ConnectionTimeout {
+			c.log("control:send:KMReq:error", func() string { return "no response to the key material request" })
+
+			if c.config.EnforcedEncryption {
+				c.close(fmt.Errorf("%w: no response to the key material request", ErrKeyMaterial))
+			}
+
+			return
+		}
+
+		// The key may be switched in pop() at the same time
+		c.cryptoLock.Lock()
 		c.sendKMRequest(c.keyBaseEncryption)
+		c.cryptoLock.Unlock()
 	}
 }
 

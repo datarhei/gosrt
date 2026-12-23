@@ -68,7 +68,6 @@ The project is before 1.0.0: API breaks are allowed, but they have to be marked 
 
 Bugs that exist on `main` and are not fixed yet:
 
-- HSv4: `sendHSRequests` and `sendKMRequests` send the HSREQ/KMREQ only once and never repeat them.
 - Dialer: the induction handshake is never retransmitted.
 - `handleKeepAlive` echoes every KEEPALIVE back, which would ping-pong between two peers that both echo.
 - `handleACKACK` prunes old ACK numbers with a plain `<`, which isn't wrap-aware.
