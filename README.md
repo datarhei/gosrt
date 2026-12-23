@@ -180,6 +180,8 @@ Both options accept an address. Valid addresses are: `-` for `stdin`, resp. `std
 
 From `stdin`, the client reads in whole blocks of 188-byte MPEG-TS packets, such that each block is sent in one SRT packet: 1316 bytes (7 MPEG-TS packets), or less if the payload size of the SRT target is smaller. Some receivers, e.g. SRS, reject SRT packets with a length that isn't a multiple of 188 bytes. From `udp://` and `srt://`, the packets are passed on as they arrive.
 
+At the end of the input, the client waits until the SRT target has received and delivered all data (at most 5 seconds) before it closes the connection. As in libsrt in live mode, closing a connection discards the data that hasn't been delivered yet.
+
 ### SRT URL
 
 A SRT URL is of the form `srt://[host]:[port]/?[options]` where options are in the form of a `HTTP` query string. These are the

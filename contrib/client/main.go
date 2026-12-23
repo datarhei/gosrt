@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -125,16 +126,24 @@ func main() {
 		s.init(200 * time.Millisecond)
 
 		for {
+			// A reader may return data together with an error, e.g. io.EOF
 			n, err := r.Read(buffer)
-			if err != nil {
-				doneChan <- fmt.Errorf("read: %w", err)
-				return
+			if n > 0 {
+				s.update(uint64(n))
+
+				if _, err := w.Write(buffer[:n]); err != nil {
+					doneChan <- fmt.Errorf("write: %w", err)
+					return
+				}
 			}
 
-			s.update(uint64(n))
+			if err != nil {
+				if errors.Is(err, io.EOF) {
+					doneChan <- errEndOfInput
+					return
+				}
 
-			if _, err := w.Write(buffer[:n]); err != nil {
-				doneChan <- fmt.Errorf("write: %w", err)
+				doneChan <- fmt.Errorf("read: %w", err)
 				return
 			}
 		}
@@ -148,7 +157,19 @@ func main() {
 		doneChan <- nil
 	}()
 
-	if err := <-doneChan; err != nil {
+	err = <-doneChan
+	if err == errEndOfInput {
+		// The end of the input. Closing the connection would discard the data that hasn't been delivered yet.
+		if srtconn, ok := w.(srt.Conn); ok {
+			if !drain(srtconn, drainTimeout) {
+				fmt.Fprintf(os.Stderr, "Warning: not all data has been delivered within %s\n", drainTimeout)
+			}
+		}
+
+		err = nil
+	}
+
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 	} else {
 		fmt.Fprint(os.Stderr, "\n")
