@@ -63,6 +63,8 @@ func TestMarshalUnmarshal(t *testing.T) {
 		TooLatePacketDrop:     false,
 		TransmissionType:      "yyy",
 		TSBPDMode:             false,
+		UDPReceiveBufferSize:  42,
+		UDPSendBufferSize:     42,
 		Logger:                nil,
 	}
 

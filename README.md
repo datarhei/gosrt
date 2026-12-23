@@ -487,6 +487,27 @@ A receive buffer that is too small shows in the statistics of the connection:
 
 The first packet that doesn't fit is also logged on the topic `data:recv:bufferfull`, later ones at most every 10 seconds (see [Logging](#logging)).
 
+## UDP socket buffers
+
+Before packets reach the receive buffer, they wait in the receive buffer of the UDP socket, in the kernel. If it overflows, e.g. with a burst of packets while the application is busy, the kernel drops packets. They show up as losses and retransmissions (`PktRecvLoss`, `PktRecvRetrans`), although the network didn't lose them. On Linux, `netstat -su` counts them as "receive buffer errors".
+
+- **`UDPReceiveBufferSize`** (`udp_rcvbuf` in an SRT URL) sets the size of the socket's receive buffer in bytes, at least the MSS. By default, it's the size of the receive buffer in packets times the MSS, as in libsrt: 8192 × 1500 = 12,288,000 bytes.
+- **`UDPSendBufferSize`** (`udp_sndbuf`) sets the size of the socket's send buffer in bytes, at least the MSS. By default, the OS default is kept. libsrt sets 65536 bytes, which would reduce the default on e.g. Linux.
+
+A buffer is only enlarged, never reduced. The OS may cap the size: Linux at `net.core.rmem_max` and `net.core.wmem_max` (often only 208 KiB), macOS at `kern.ipc.maxsockbuf`. The size that has been set is logged on the topic `listen` or `dial`, e.g.:
+
+```
+UDP receive buffer: requested 12288000 bytes, was 212992 bytes, is 425984 bytes (capped by the OS, see net.core.rmem_max and net.core.wmem_max)
+```
+
+Linux reports twice the size that has been set, because it accounts for its overhead. To allow the default receive buffer on Linux:
+
+```
+sysctl -w net.core.rmem_max=12288000
+```
+
+All connections of a listener share its socket. The size of the socket's buffers is therefore taken from the config of the listener (`Listen`), not from the config of a single connection (`ConnRequest.Accept`).
+
 ## Logging
 
 This SRT module has a built-in logging facility for debugging purposes. Check the `Logger` interface and the `NewLogger(topics []string)` function. Because logging everything would be too much output if you wonly want to debug something specific, you have the possibility to limit the logging to specific areas like everything regarding a connection or only the handshake. That's why there are various topics.

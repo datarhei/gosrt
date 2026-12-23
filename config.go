@@ -188,6 +188,19 @@ type Config struct {
 	// SRTO_TSBPDMODE
 	TSBPDMode bool
 
+	// Size of the UDP socket's receive buffer. Bytes. At least MSS. If 0, it's the size of the receive buffer
+	// (ReceiverBufferSize) in packets times MSS, as in libsrt, 12288000 bytes by default. The buffer is only
+	// enlarged, never reduced, and the OS may cap it (on Linux at net.core.rmem_max). The listener's socket is
+	// shared by all its connections, so its size is taken from the listener's config.
+	// SRTO_UDP_RCVBUF
+	UDPReceiveBufferSize uint32
+
+	// Size of the UDP socket's send buffer. Bytes. At least MSS. If 0, the OS default is kept. Unlike libsrt,
+	// which sets 65536 bytes by default, because that would reduce the default on e.g. Linux. The buffer is only
+	// enlarged, never reduced, and the OS may cap it (on Linux at net.core.wmem_max).
+	// SRTO_UDP_SNDBUF
+	UDPSendBufferSize uint32
+
 	// An implementation of the Logger interface
 	Logger Logger
 
@@ -238,6 +251,8 @@ var defaultConfig Config = Config{
 	TooLatePacketDrop:     true,
 	TransmissionType:      "live",
 	TSBPDMode:             true,
+	UDPReceiveBufferSize:  0,
+	UDPSendBufferSize:     0,
 	AllowPeerIpChange:     false,
 }
 
@@ -499,6 +514,18 @@ func (c *Config) UnmarshalQuery(query string) error {
 		}
 	}
 
+	if s := v.Get("udp_rcvbuf"); len(s) != 0 {
+		if d, err := strconv.ParseUint(s, 10, 32); err == nil {
+			c.UDPReceiveBufferSize = uint32(d)
+		}
+	}
+
+	if s := v.Get("udp_sndbuf"); len(s) != 0 {
+		if d, err := strconv.ParseUint(s, 10, 32); err == nil {
+			c.UDPSendBufferSize = uint32(d)
+		}
+	}
+
 	return nil
 }
 
@@ -653,6 +680,14 @@ func (c *Config) MarshalQuery() string {
 		q.Set("tsbpdmode", strconv.FormatBool(c.TSBPDMode))
 	}
 
+	if c.UDPReceiveBufferSize != defaultConfig.UDPReceiveBufferSize {
+		q.Set("udp_rcvbuf", strconv.FormatInt(int64(c.UDPReceiveBufferSize), 10))
+	}
+
+	if c.UDPSendBufferSize != defaultConfig.UDPSendBufferSize {
+		q.Set("udp_sndbuf", strconv.FormatInt(int64(c.UDPSendBufferSize), 10))
+	}
+
 	return q.Encode()
 }
 
@@ -784,6 +819,15 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("config: TSBPDMode must be enabled")
 	}
 
+	// As in libsrt, a UDP buffer can't be smaller than a packet
+	if c.UDPReceiveBufferSize != 0 && c.UDPReceiveBufferSize < c.MSS {
+		return fmt.Errorf("config: UDPReceiveBufferSize must be at least MSS (%d bytes)", c.MSS)
+	}
+
+	if c.UDPSendBufferSize != 0 && c.UDPSendBufferSize < c.MSS {
+		return fmt.Errorf("config: UDPSendBufferSize must be at least MSS (%d bytes)", c.MSS)
+	}
+
 	return nil
 }
 
@@ -799,6 +843,16 @@ func (c *Config) receiveBufferPackets() uint32 {
 	packets := max(MIN_FC_PACKETS, c.ReceiverBufferSize/(c.MSS-UDP_HEADER_SIZE))
 
 	return min(packets, c.FC)
+}
+
+// udpReceiveBufferSize returns the size of the UDP socket's receive buffer in bytes: UDPReceiveBufferSize or, if
+// it's 0, the receive buffer in packets times MSS, as libsrt's default for SRTO_UDP_RCVBUF. The config must be valid.
+func (c *Config) udpReceiveBufferSize() int {
+	if c.UDPReceiveBufferSize != 0 {
+		return int(c.UDPReceiveBufferSize)
+	}
+
+	return int(c.receiveBufferPackets()) * int(c.MSS)
 }
 
 // flightCapacity returns the flow window in packets that is announced to the peer in the handshake, as libsrt's

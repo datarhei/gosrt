@@ -135,6 +135,10 @@ func DialWithContext(ctx context.Context, network, address string, config Config
 
 	dl.pc = pc
 
+	setSocketBuffers(pc, dl.config, func(message string) {
+		dl.log("dial", func() string { return message })
+	})
+
 	dl.localAddr = pc.LocalAddr()
 	dl.remoteAddr = pc.RemoteAddr()
 

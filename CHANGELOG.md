@@ -10,6 +10,7 @@ Upgrade note: the receive buffer is now bounded, by default to 8192 packets as i
 
 ### Added
 
+- `UDPReceiveBufferSize` and `UDPSendBufferSize` (`udp_rcvbuf` and `udp_sndbuf` in an SRT URL) set the sizes of the UDP socket's buffers, as libsrt's `SRTO_UDP_RCVBUF` and `SRTO_UDP_SNDBUF`. The sizes that have been set are logged on the topics `listen` and `dial`.
 - `PktRecvDuplicate` and `ByteRecvDuplicate` in the statistics count the packets that arrived while they already were in the receive buffer, e.g. because they have been retransmitted unnecessarily.
 - `ConnRequest.SetReceiverLatency` and `ConnRequest.SetPeerLatency` let a listener set the latency of a single connection request before `Accept`, instead of the `ReceiverLatency` and `PeerLatency` of its config. As with the config, the larger of it and the latency the caller advertises is used. The values are limited to 0 to 65,535 ms, the range of the handshake. Own implementations of the `ConnRequest` interface need the new methods (breaking change) (#181).
 - `Conn.CloseReason` returns why a connection has been closed: `ErrClosed`, `ErrPeerShutdown`, `ErrPeerIdleTimeout`, `ErrSequenceDiscrepancy`, `ErrKeyMaterial`, or `ErrHandshake`, possibly wrapped with details. Use `errors.Is` to check for it. `Read` and `Write` still return `io.EOF` after a close. Own implementations of the `Conn` interface need the new method (breaking change).
@@ -35,6 +36,7 @@ Upgrade note: the receive buffer is now bounded, by default to 8192 packets as i
 
 ### Fixed
 
+- The receive buffer of the UDP socket is enlarged to the size of the receive buffer, as in libsrt (12,288,000 bytes by default, the OS may cap it). With the OS default (e.g. 208 KiB on Linux), the kernel dropped packets when the receiver was busy, which showed up as losses and retransmissions (#91). The send buffer keeps the OS default.
 - `PktRecvAvgBelatedTime` was always 0. As in libsrt, it's the moving average of how late belated packets are, in milliseconds (#150).
 - A `Latency`, `ReceiverLatency` or `PeerLatency` larger than 65,535 ms wrapped around in the handshake, which carries them as 16 bits of milliseconds, e.g. 70 s became 4.464 s. `Config.Validate` rejects them now.
 - A connection without a key delivered encrypted packets from the peer as they were. They are dropped now and counted in `PktRecvUndecrypt`, as libsrt does.

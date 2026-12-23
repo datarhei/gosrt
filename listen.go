@@ -213,6 +213,10 @@ func Listen(network, address string, config Config) (Listener, error) {
 
 	pc := lp.(*net.UDPConn)
 
+	setSocketBuffers(pc, config, func(message string) {
+		ln.log("listen", func() string { return message })
+	})
+
 	ln.addr = pc.LocalAddr()
 	if ln.addr == nil {
 		return nil, fmt.Errorf("listen: no local address")
