@@ -187,6 +187,10 @@ type ReceiveStats struct {
 	// The current reorder tolerance in packets. It adapts to the reordering on the link, up to LossMaxTTL.
 	PktReorderTolerance uint64
 
+	// The moving average of how late belated packets are, in microseconds: the time between their time to play and
+	// their arrival, as in libsrt.
+	UsAvgBelatedTime float64
+
 	BytePayload uint64
 
 	MbpsEstimatedRecvBandwidth float64

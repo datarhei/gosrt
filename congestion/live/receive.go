@@ -32,6 +32,11 @@ type ReceiveConfig struct {
 	// buffer and is dropped. It's called with the receiver's lock held and must not call back into the
 	// receiver.
 	OnBufferFull func(seq circular.Number)
+
+	// Now returns the current time in microseconds, on the same time base as the PktTsbpdTime of the packets and
+	// the time that is passed to Tick. It's used for the statistics of belated packets. If nil, the time of the
+	// last Tick is used.
+	Now func() uint64
 }
 
 // receiver implements the Receiver interface
@@ -58,6 +63,10 @@ type receiver struct {
 
 	lastPeriodicACK uint64
 	lastPeriodicNAK uint64
+
+	lastTick       uint64        // microseconds, the time of the last Tick
+	now            func() uint64 // see ReceiveConfig.Now
+	avgBelatedTime float64       // microseconds, the moving average of how late belated packets are
 
 	avgPayloadSize  float64 // bytes
 	avgLinkCapacity float64 // packets per second
@@ -110,6 +119,7 @@ func NewReceiver(config ReceiveConfig) congestion.Receiver {
 		deliver:               config.OnDeliver,
 		onSequenceDiscrepancy: config.OnSequenceDiscrepancy,
 		onBufferFull:          config.OnBufferFull,
+		now:                   config.Now,
 	}
 
 	if r.bufferPackets == 0 {
@@ -136,6 +146,10 @@ func NewReceiver(config ReceiveConfig) congestion.Receiver {
 		r.onBufferFull = func(seq circular.Number) {}
 	}
 
+	if r.now == nil {
+		r.now = func() uint64 { return r.lastTick }
+	}
+
 	r.rate.last = 0
 	r.rate.period = uint64(time.Second.Microseconds())
 
@@ -152,6 +166,7 @@ func (r *receiver) Stats() congestion.ReceiveStats {
 	r.statistics.PktLossRate = r.rate.pktLossRate
 	r.statistics.PktReorderTolerance = uint64(r.reorderTolerance)
 	r.statistics.MsBuf = r.timespan()
+	r.statistics.UsAvgBelatedTime = r.avgBelatedTime
 	r.statistics.PktBufSize = uint64(r.bufferPackets - 1)
 	r.statistics.PktAvailBuf = uint64(r.availableBuffer())
 
@@ -303,8 +318,7 @@ func (r *receiver) push(pkt packet.Packet, dropped bool) {
 	if pkt.Header().PacketSequenceNumber.Lte(r.lastDeliveredSequenceNumber) {
 		// Too old, because up until r.lastDeliveredSequenceNumber, we already delivered. As in libsrt, it's
 		// counted as belated, not as dropped.
-		r.statistics.PktBelated++
-		r.statistics.ByteBelated += pktLen
+		r.belated(pkt)
 
 		return
 	}
@@ -312,8 +326,7 @@ func (r *receiver) push(pkt packet.Packet, dropped bool) {
 	if pkt.Header().PacketSequenceNumber.Lte(r.lastACKSequenceNumber) {
 		// Already acknowledged, ignoring. E.g. a retransmission of a packet that arrived meanwhile
 		// out of order. As in libsrt, it is counted as belated, not as dropped.
-		r.statistics.PktBelated++
-		r.statistics.ByteBelated += pktLen
+		r.belated(pkt)
 
 		return
 	}
@@ -413,6 +426,25 @@ func (r *receiver) push(pkt packet.Packet, dropped bool) {
 	r.packetList.PushBack(pkt)
 
 	r.inserted(true)
+}
+
+// belated counts a packet that arrived too late, and updates the moving average of how late belated packets are, as
+// libsrt does: the first one is taken as is, later ones with a factor of 0.2. A packet that arrived below the ACK, but
+// before its time to play, counts as not late. The caller must hold the lock.
+func (r *receiver) belated(pkt packet.Packet) {
+	r.statistics.PktBelated++
+	r.statistics.ByteBelated += pkt.Len()
+
+	late := 0.0
+	if now := r.now(); now > pkt.Header().PktTsbpdTime {
+		late = float64(now - pkt.Header().PktTsbpdTime)
+	}
+
+	if r.avgBelatedTime == 0 {
+		r.avgBelatedTime = late
+	} else {
+		r.avgBelatedTime += (late - r.avgBelatedTime) * 0.2
+	}
 }
 
 // skipped counts packets that are skipped at the delivery, because they didn't arrive in time, or because the sender
@@ -533,6 +565,10 @@ func (r *receiver) periodicNAK(now uint64) []circular.Number {
 }
 
 func (r *receiver) Tick(now uint64) {
+	r.lock.Lock()
+	r.lastTick = now
+	r.lock.Unlock()
+
 	if ok, sequenceNumber, lite := r.periodicACK(now); ok {
 		r.sendACK(sequenceNumber, lite)
 	}

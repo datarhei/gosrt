@@ -130,7 +130,7 @@ type StatisticsInstantaneous struct {
 	MsRecvBuf             uint64  // The timespan (msec) of the packets in the receiver's buffer, from the first to the last one plus one millisecond
 	MsRecvTsbPdDelay      uint64  // Timestamp-based Packet Delivery Delay value set on the socket via SRTO_RCVLATENCY or SRTO_LATENCY
 	PktReorderTolerance   uint64  // Instant value of the packet reorder tolerance
-	PktRecvAvgBelatedTime uint64  // Accumulated difference between the current time and the time-to-play of a packet that is received late
+	PktRecvAvgBelatedTime uint64  // The average time in milliseconds by which belated packets missed their time to play, a moving average as in libsrt
 	PktSendLossRate       float64 // Percentage of resent data vs. sent data
 	PktRecvLossRate       float64 // Percentage of retransmitted data vs. received data
 }
@@ -257,7 +257,7 @@ func (c *srtConn) Stats(s *Statistics) {
 		MsRecvBuf:             recv.MsBuf,
 		MsRecvTsbPdDelay:      c.tsbpdDelay / 1000,
 		PktReorderTolerance:   recv.PktReorderTolerance,
-		PktRecvAvgBelatedTime: 0,
+		PktRecvAvgBelatedTime: uint64(recv.UsAvgBelatedTime / 1000),
 		PktSendLossRate:       send.PktLossRate,
 		PktRecvLossRate:       recv.PktLossRate,
 	}

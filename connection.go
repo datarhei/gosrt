@@ -430,6 +430,7 @@ func newSRTConn(config srtConnConfig) *srtConn {
 			go c.close(ErrSequenceDiscrepancy)
 		},
 		OnBufferFull: c.logBufferFull,
+		Now:          func() uint64 { return c.tsbpdTimeBase + c.getTimestamp() },
 	})
 
 	// 4.6.  Too-Late Packet Drop -> 125% of SRT latency, at least 1 second

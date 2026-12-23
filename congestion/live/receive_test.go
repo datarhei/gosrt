@@ -1719,3 +1719,67 @@ func TestRecvDropCounting(t *testing.T) {
 	require.Equal(t, uint64(1), recv.statistics.PktBufferFull)
 	require.Equal(t, uint64(3), recv.statistics.PktDrop)
 }
+
+func TestRecvAvgBelatedTime(t *testing.T) {
+	now := uint64(0)
+	recv := NewReceiver(ReceiveConfig{
+		InitialSequenceNumber: circular.New(0, packet.MAX_SEQUENCENUMBER),
+		PeriodicACKInterval:   10,
+		PeriodicNAKInterval:   20,
+		Now:                   func() uint64 { return now },
+	}).(*receiver)
+
+	addr, _ := net.ResolveIPAddr("ip", "127.0.0.1")
+	push := func(seq uint32, pktTsbpdTime uint64) {
+		p := packet.NewPacket(addr)
+		p.Header().PacketSequenceNumber = circular.New(seq, packet.MAX_SEQUENCENUMBER)
+		p.Header().PktTsbpdTime = pktTsbpdTime
+		recv.Push(p)
+	}
+
+	for seq := range uint32(3) {
+		push(seq, 10)
+	}
+	recv.Tick(20)
+	require.Equal(t, circular.New(2, packet.MAX_SEQUENCENUMBER), recv.lastDeliveredSequenceNumber)
+
+	// The first belated packet is taken as is
+	now = 50
+	push(1, 10)
+	require.Equal(t, 40.0, recv.Stats().UsAvgBelatedTime)
+
+	// Later ones with a factor of 0.2, as in libsrt
+	now = 150
+	push(2, 10)
+	require.Equal(t, 60.0, recv.Stats().UsAvgBelatedTime)
+
+	// A packet below the ACK whose time to play hasn't come yet isn't late
+	push(3, 1000)
+	push(4, 1000)
+	recv.Tick(40)
+	require.Equal(t, circular.New(4, packet.MAX_SEQUENCENUMBER), recv.lastACKSequenceNumber)
+
+	now = 200
+	push(3, 1000)
+	require.Equal(t, 48.0, recv.Stats().UsAvgBelatedTime)
+	require.Equal(t, uint64(3), recv.Stats().PktBelated)
+}
+
+func TestRecvAvgBelatedTimeWithoutNow(t *testing.T) {
+	// Without Now, the time of the last Tick is used
+	recv := mockLiveRecv(nil, nil, nil)
+
+	addr, _ := net.ResolveIPAddr("ip", "127.0.0.1")
+	p := packet.NewPacket(addr)
+	p.Header().PacketSequenceNumber = circular.New(0, packet.MAX_SEQUENCENUMBER)
+	p.Header().PktTsbpdTime = 10
+	recv.Push(p)
+	recv.Tick(500)
+
+	p = packet.NewPacket(addr)
+	p.Header().PacketSequenceNumber = circular.New(0, packet.MAX_SEQUENCENUMBER)
+	p.Header().PktTsbpdTime = 10
+	recv.Push(p)
+
+	require.Equal(t, 490.0, recv.Stats().UsAvgBelatedTime)
+}
