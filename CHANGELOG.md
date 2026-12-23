@@ -33,6 +33,7 @@ Upgrade note: the receive buffer is now bounded, by default to 8192 packets as i
 
 ### Fixed
 
+- A `Latency`, `ReceiverLatency` or `PeerLatency` larger than 65,535 ms wrapped around in the handshake, which carries them as 16 bits of milliseconds, e.g. 70 s became 4.464 s. `Config.Validate` rejects them now.
 - A connection without a key delivered encrypted packets from the peer as they were. They are dropped now and counted in `PktRecvUndecrypt`, as libsrt does.
 - A KM error response from the peer (no or a different passphrase) failed to parse, so the dial timed out instead of failing with a clear error (#184).
 - With a peer with a smaller MSS, the configured `PayloadSize` was replaced by the largest payload that fits into that MSS, e.g. 1316 bytes became 1356 bytes. As in libsrt, the configured payload size is kept, unless it doesn't fit into the negotiated MSS (#184).

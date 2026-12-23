@@ -755,6 +755,15 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("config: ReceiverLatency must be greater than 0")
 	}
 
+	// The handshake carries the latencies as 16 bits of milliseconds, larger values would wrap around
+	if c.PeerLatency > maxTsbpdDelay {
+		return fmt.Errorf("config: PeerLatency must not be larger than %s", maxTsbpdDelay)
+	}
+
+	if c.ReceiverLatency > maxTsbpdDelay {
+		return fmt.Errorf("config: ReceiverLatency must not be larger than %s", maxTsbpdDelay)
+	}
+
 	if c.SendDropDelay < 0 {
 		return fmt.Errorf("config: SendDropDelay must be greater than 0")
 	}

@@ -132,3 +132,29 @@ func TestFlightCapacity(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateLatency(t *testing.T) {
+	// The handshake carries the latencies as 16 bits of milliseconds
+	for _, tc := range []struct {
+		name  string
+		set   func(c *Config)
+		valid bool
+	}{
+		{"Latency 65535ms", func(c *Config) { c.Latency = 65535 * time.Millisecond }, true},
+		{"Latency 65536ms", func(c *Config) { c.Latency = 65536 * time.Millisecond }, false},
+		{"ReceiverLatency 70s", func(c *Config) { c.ReceiverLatency = 70 * time.Second }, false},
+		{"PeerLatency 70s", func(c *Config) { c.PeerLatency = 70 * time.Second }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			config := DefaultConfig()
+			tc.set(&config)
+
+			err := config.Validate()
+			if tc.valid {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, "must not be larger than 1m5.535s")
+			}
+		})
+	}
+}
