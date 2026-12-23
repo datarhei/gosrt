@@ -5,6 +5,7 @@ import (
 	"context"
 	"net"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -778,4 +779,46 @@ func TestDialIgnoresHandshakeAfterResult(t *testing.T) {
 			require.FailNow(t, "a repeated conclusion response hasn't been ignored")
 		}
 	}
+}
+
+func TestDialIgnoresDuplicateInduction(t *testing.T) {
+	// The listener answers the conclusion request with a duplicate INDUCTION first. The dialer must not send
+	// another conclusion request for it, which would carry a new key, while the connection uses the first one.
+	var conclusions atomic.Int32
+
+	ln, err := net.ListenPacket("udp", "127.0.0.1:6003")
+	require.NoError(t, err)
+	done := make(chan struct{})
+	go func() {
+		answerHandshake(t, ln, func(cif *packet.CIFHandshake) []*packet.CIFHandshake {
+			if cif.HandshakeType != packet.HSTYPE_CONCLUSION {
+				return nil
+			}
+			conclusions.Add(1)
+			return []*packet.CIFHandshake{{
+				Version:                     5,
+				ExtensionField:              0x4A17,
+				HandshakeType:               packet.HSTYPE_INDUCTION,
+				InitialPacketSequenceNumber: cif.InitialPacketSequenceNumber,
+				MaxTransmissionUnitSize:     MAX_MSS_SIZE,
+				MaxFlowWindowSize:           8192,
+				SynCookie:                   1234,
+			}}
+		})
+		close(done)
+	}()
+	defer func() {
+		ln.Close()
+		<-done
+	}()
+
+	config := DefaultConfig()
+	config.Passphrase = "foobarfoobar"
+
+	conn, err := Dial("srt", "127.0.0.1:6003", config)
+	require.NoError(t, err)
+	defer conn.Close()
+
+	require.Equal(t, int32(1), conclusions.Load())
+	require.Never(t, func() bool { return conclusions.Load() > 1 }, 200*time.Millisecond, 10*time.Millisecond, "another conclusion request has been sent")
 }
