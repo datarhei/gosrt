@@ -331,3 +331,55 @@ func TestListenReceiveBufferUsesConfiguredMSS(t *testing.T) {
 	require.NotEmpty(t, windows)
 	require.Equal(t, uint32(1_000_000/1472), windows[len(windows)-1])
 }
+
+func TestListenAnnouncesNegotiatedMSS(t *testing.T) {
+	// The listener has a smaller MSS than the caller. As in libsrt, it announces the smaller MSS in its
+	// conclusion response, and the caller takes it over, such that its packets fit.
+	listenConfig := DefaultConfig()
+	listenConfig.MSS = 1000
+	listenConfig.PayloadSize = listenConfig.MSS - SRT_HEADER_SIZE - UDP_HEADER_SIZE
+
+	ln, err := Listen("srt", "127.0.0.1:6003", listenConfig)
+	require.NoError(t, err)
+	defer ln.Close()
+
+	const writes = 10
+	payload := make([]byte, 1456)
+	for i := range payload {
+		payload[i] = byte(i)
+	}
+
+	received := newRecvBuffer(writes * len(payload))
+	go func() {
+		conn, _, err := ln.Accept(func(req ConnRequest) ConnType { return PUBLISH })
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+
+		buf := make([]byte, 2048)
+		for {
+			n, err := conn.Read(buf)
+			if err != nil {
+				return
+			}
+			received.Write(buf[:n])
+		}
+	}()
+
+	conn, err := Dial("srt", "127.0.0.1:6003", DefaultConfig())
+	require.NoError(t, err)
+	defer conn.Close()
+
+	s := &Statistics{}
+	conn.Stats(s)
+	require.Equal(t, uint64(1000), s.Instantaneous.ByteMSS)
+
+	for range writes {
+		_, err := conn.Write(payload)
+		require.NoError(t, err)
+	}
+
+	waitOrFail(t, received.Done(), 5*time.Second, "the listener didn't receive all the data")
+	require.Equal(t, bytes.Repeat(payload, writes), []byte(received.String()))
+}

@@ -544,6 +544,10 @@ func (req *connRequest) Accept() (Conn, error) {
 	// Announce our own flow window, not the one of the caller
 	req.handshake.MaxFlowWindowSize = min(req.recvBufferPackets, req.config.FC)
 
+	// Announce the negotiated MSS, the smaller one of ours and the caller's, as libsrt does. The caller takes it
+	// over, otherwise it would send packets that are too large for us.
+	req.handshake.MaxTransmissionUnitSize = req.config.MSS
+
 	if req.handshake.Version == 5 {
 		//  3.2.1.1.1.  Handshake Extension Message Flags
 		req.handshake.SRTHS.SRTVersion = SRT_VERSION
