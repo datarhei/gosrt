@@ -62,6 +62,7 @@ type dialer struct {
 	// The key material of the conclusion request (HSv5), see checkKeyMaterial. Only used by the reader.
 	kmRequest *packet.CIFKeyMaterialExtension
 
+	group *group // nil if this isn't a link of a group
 	start time.Time
 
 	rcvQueue     chan packet.Packet // for packets that come from the wire
@@ -111,6 +112,11 @@ func Dial(network, address string, config Config) (Conn, error) {
 // In case of an error the returned Conn is nil and the error is non-nil. If the listener rejects the
 // connection, the error is a *RejectionError with the reason; use errors.As to get it.
 func DialWithContext(ctx context.Context, network, address string, config Config) (Conn, error) {
+	return dial(ctx, network, GroupLink{Address: address}, config, nil)
+}
+
+// dial connects to the address of the link. The group is nil for a single connection.
+func dial(ctx context.Context, network string, link GroupLink, config Config, group *group) (Conn, error) {
 	if ctx == nil {
 		return nil, fmt.Errorf("context must not be nil")
 	}
@@ -129,13 +135,15 @@ func DialWithContext(ctx context.Context, network, address string, config Config
 
 	dl := &dialer{
 		config: config,
+		group:  group,
 	}
 
 	netdialer := net.Dialer{
-		Control: DialControl(config),
+		Control:   DialControl(config),
+		LocalAddr: link.LocalAddr,
 	}
 
-	conn, err := netdialer.DialContext(ctx, "udp", address)
+	conn, err := netdialer.DialContext(ctx, "udp", link.Address)
 	if err != nil {
 		return nil, fmt.Errorf("failed dialing: %w", err)
 	}
@@ -177,6 +185,12 @@ func DialWithContext(ctx context.Context, network, address string, config Config
 		return nil, err
 	}
 	dl.initialPacketSequenceNumber = circular.New(seqNum&packet.MAX_SEQUENCENUMBER, packet.MAX_SEQUENCENUMBER)
+
+	if group != nil {
+		group.lock.Lock()
+		dl.start, dl.initialPacketSequenceNumber = group.start, group.next
+		group.lock.Unlock()
+	}
 
 	dl.recvBufferPackets = dl.config.receiveBufferPackets()
 
@@ -516,6 +530,11 @@ func (dl *dialer) handleHandshake(p packet.Packet) {
 			cif.HasSID = true
 			cif.StreamId = dl.config.StreamId
 
+			if dl.group != nil {
+				cif.HasGroup = true
+				cif.GroupID, cif.GroupData = dl.group.key.id, 1<<24 // broadcast
+			}
+
 			if len(dl.config.PacketFilter) > 0 {
 				cif.HasFilter = true
 				cif.PacketFilter = dl.config.PacketFilter
@@ -697,7 +716,7 @@ func (dl *dialer) handleHandshake(p packet.Packet) {
 		}
 
 		// Create a new connection
-		conn := newSRTConn(srtConnConfig{
+		connConfig := srtConnConfig{
 			version:                     cif.Version,
 			isCaller:                    true,
 			localAddr:                   dl.localAddr,
@@ -717,7 +736,22 @@ func (dl *dialer) handleHandshake(p packet.Packet) {
 			onSend:                      dl.send,
 			onShutdown:                  func(*srtConn) { dl.Close() },
 			logger:                      dl.config.Logger,
-		})
+		}
+
+		// Without a group in the response, the peer would treat every link as a stream of its own. libsrt also checks
+		// that all links got the same group ID. That's not needed here, every link sends the whole stream.
+		var conn *srtConn
+		if dl.group == nil || cif.HasGroup {
+			conn = dl.group.add(connConfig)
+		}
+
+		if conn == nil {
+			dl.sendShutdown(cif.SRTSocketId)
+			dl.handshakeResult(connResponse{
+				err: fmt.Errorf("the peer doesn't support groups (connection bonding), or the group can't take the link"),
+			})
+			return
+		}
 
 		dl.log("connection:new", func() string { return fmt.Sprintf("%#08x (%s)", conn.SocketId(), conn.StreamId()) })
 
