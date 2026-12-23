@@ -395,6 +395,55 @@ ffplay -f mpegts -transtype live -i "srt://127.0.0.1:6001?streamid=/live/stream&
 You will most likely first see some error messages from `ffplay` because it tries to make sense of the received data until a keyframe arrives. If you
 get more errors during playback, you might increase the receive buffer by adding e.g. `-rcvlatency 1000000` to the command line.
 
+## Encryption
+
+A connection is encrypted with AES if a passphrase is set (10 to 80 bytes). The key is exchanged in the handshake (HSv5), or right after it (HSv4).
+
+A caller sets the passphrase in its config. `PBKeylen` selects the key length (16, 24, or 32 bytes):
+
+```go
+config := srt.DefaultConfig()
+config.Passphrase = "foobarfoobar"
+
+conn, err := srt.Dial("srt", "127.0.0.1:6000", config)
+if errors.Is(err, srt.ErrKeyMaterial) {
+    // The passphrase settings of the peers don't match
+}
+```
+
+A listener sets the passphrase per connection request, so it can choose it e.g. by the stream ID. Whether a caller that doesn't encrypt is accepted is up to the application:
+
+```go
+req, err := ln.Accept2()
+if err != nil {
+    // handle error
+}
+
+if !req.IsEncrypted() {
+    // The caller doesn't encrypt: accept or reject it
+    req.Reject(srt.REJ_UNSECURE)
+    return
+}
+
+if err := req.SetPassphrase("foobarfoobar"); err != nil {
+    // The passphrase doesn't match the caller's. With EnforcedEncryption,
+    // Accept rejects the request with REJ_BADSECRET.
+}
+
+conn, err := req.Accept()
+```
+
+`EnforcedEncryption` (the default) decides what happens if the passphrase settings of the peers don't match, as in libsrt:
+
+| | With `EnforcedEncryption` | Without `EnforcedEncryption` |
+|---|---|---|
+| HSv5 caller, the listener has no or a different passphrase, or doesn't encrypt | `Dial` fails with an error that wraps `ErrKeyMaterial` | The connection is established |
+| Listener, no passphrase has been set on the request | The request is rejected with `REJ_UNSECURE`, `Accept` returns an error that wraps `ErrKeyMaterial` | The connection is accepted, and the caller is told that its key can't be used |
+| Listener, the passphrase is wrong | The request is rejected with `REJ_BADSECRET` | The same as above |
+| HSv4 caller, the key exchange fails or isn't answered within the `ConnectionTimeout` | The connection is closed, `CloseReason` returns an error that wraps `ErrKeyMaterial` | The connection stays open |
+
+A connection whose packets can't be decrypted drops them and counts them in `PktRecvUndecrypt` in the statistics, as libsrt does. The same applies to unencrypted packets on an encrypted connection, and to encrypted packets on a connection without a key.
+
 ## Receive buffer and flow control
 
 Received packets wait in the receive buffer until they are due for delivery (the latency), and while lost packets are recovered. As in libsrt, the receive buffer is bounded:
