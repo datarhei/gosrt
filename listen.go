@@ -243,7 +243,9 @@ func Listen(network, address string, config Config) (Listener, error) {
 	go ln.reader(readerCtx)
 
 	go func() {
-		buffer := make([]byte, config.MSS) // MTU size
+		// Large enough for any UDP datagram. On Windows, reading a datagram
+		// larger than the buffer fails with WSAEMSGSIZE.
+		buffer := make([]byte, 65536)
 
 		for {
 			if ln.isShutdown() {
@@ -265,6 +267,10 @@ func Listen(network, address string, config Config) (Listener, error) {
 
 				ln.markDone(err)
 				return
+			}
+
+			if n > int(config.MSS) {
+				continue
 			}
 
 			p, err := packet.NewPacketFromData(addr, buffer[:n])
