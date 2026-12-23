@@ -126,6 +126,7 @@ type listener struct {
 	backlog     chan packet.Packet
 	conns       map[uint32]*srtConn
 	connsByPeer map[peerKey]*srtConn
+	groups      map[groupKey]*group // from the request of the first link until the last one is gone
 	lock        sync.RWMutex
 
 	start time.Time
@@ -222,6 +223,7 @@ func Listen(network, address string, config Config) (Listener, error) {
 
 	ln.conns = make(map[uint32]*srtConn)
 	ln.connsByPeer = make(map[peerKey]*srtConn)
+	ln.groups = make(map[groupKey]*group)
 
 	ln.backlog = make(chan packet.Packet, 128)
 
@@ -372,8 +374,12 @@ func (ln *listener) error() error {
 
 func (ln *listener) handleShutdown(c *srtConn) {
 	ln.lock.Lock()
-	delete(ln.conns, c.socketId)
-	delete(ln.connsByPeer, newPeerKey(c.remoteAddr, c.peerSocketId))
+	if g, ok := c.snd.(*group); ok {
+		delete(ln.groups, g.key)
+	} else {
+		delete(ln.conns, c.socketId)
+		delete(ln.connsByPeer, newPeerKey(c.remoteAddr, c.peerSocketId))
+	}
 	ln.lock.Unlock()
 }
 

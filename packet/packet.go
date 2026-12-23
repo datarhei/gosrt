@@ -140,7 +140,7 @@ const (
 	EXTTYPE_SID        CtrlSubType = 5
 	EXTTYPE_CONGESTION CtrlSubType = 6
 	EXTTYPE_FILTER     CtrlSubType = 7 // unimplemented
-	EXTTYPE_GROUP      CtrlSubType = 8 // unimplemented
+	EXTTYPE_GROUP      CtrlSubType = 8
 )
 
 func (h CtrlSubType) String() string {

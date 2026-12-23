@@ -33,6 +33,7 @@ type CIFHandshake struct {
 	HasSID           bool
 	HasCongestionCtl bool
 	HasFilter        bool
+	HasGroup         bool
 
 	// 3.2.1.1.  Handshake Extension Message
 	SRTHS *CIFHandshakeExtension
@@ -48,6 +49,10 @@ type CIFHandshake struct {
 
 	// Packet Filter Extension
 	PacketFilter string
+
+	// 3.2.1.4.  Group Membership Extension
+	GroupID   uint32 // libsrt marks it with bit 30 and rejects an ID without it, here it isn't checked
+	GroupData uint32 // Type (8 bits, 1 = broadcast, 2 = main/backup), flags (8 bits), and weight (16 bits)
 }
 
 func (c CIFHandshake) String() string {
@@ -145,7 +150,7 @@ func (c *CIFHandshake) Unmarshal(data []byte) error {
 
 	pivot := data[48:]
 
-	for {
+	for len(pivot) > 0 {
 		if len(pivot) < 4 {
 			return fmt.Errorf("invalid extension length")
 		}
@@ -155,9 +160,13 @@ func (c *CIFHandshake) Unmarshal(data []byte) error {
 
 		pivot = pivot[4:]
 
+		if len(pivot) < extensionLength {
+			return fmt.Errorf("invalid extension length of %d bytes (%s)", extensionLength, extensionType.String())
+		}
+
 		if extensionType == EXTTYPE_HSREQ || extensionType == EXTTYPE_HSRSP {
 			// 3.2.1.1.  Handshake Extension Message
-			if extensionLength != 12 || len(pivot) < extensionLength {
+			if extensionLength != 12 {
 				return fmt.Errorf("invalid extension length of %d bytes (%s)", extensionLength, extensionType.String())
 			}
 
@@ -170,10 +179,6 @@ func (c *CIFHandshake) Unmarshal(data []byte) error {
 			}
 		} else if extensionType == EXTTYPE_KMREQ || extensionType == EXTTYPE_KMRSP {
 			// 3.2.1.2.  Key Material Extension Message
-			if len(pivot) < extensionLength {
-				return fmt.Errorf("invalid extension length of %d bytes (%s)", extensionLength, extensionType.String())
-			}
-
 			c.HasKM = true
 
 			c.SRTKM = &CIFKeyMaterialExtension{}
@@ -199,7 +204,7 @@ func (c *CIFHandshake) Unmarshal(data []byte) error {
 			}
 		} else if extensionType == EXTTYPE_SID {
 			// 3.2.1.3.  Stream ID Extension Message
-			if extensionLength > 512 || len(pivot) < extensionLength {
+			if extensionLength > 512 {
 				return fmt.Errorf("invalid extension length of %d bytes (%s)", extensionLength, extensionType.String())
 			}
 
@@ -217,7 +222,7 @@ func (c *CIFHandshake) Unmarshal(data []byte) error {
 			c.StreamId = strings.TrimRight(b.String(), "\x00")
 		} else if extensionType == EXTTYPE_CONGESTION {
 			// ??? Congestion Control Extension message (handshake.md #### Congestion controller)
-			if extensionLength > 4 || len(pivot) < extensionLength {
+			if extensionLength > 4 {
 				return fmt.Errorf("invalid extension length of %d bytes (%s)", extensionLength, extensionType.String())
 			}
 
@@ -234,7 +239,7 @@ func (c *CIFHandshake) Unmarshal(data []byte) error {
 
 			c.CongestionCtl = strings.TrimRight(b.String(), "\x00")
 		} else if extensionType == EXTTYPE_FILTER {
-			if extensionLength > 512 || len(pivot) < extensionLength {
+			if extensionLength > 512 {
 				return fmt.Errorf("invalid extension length of %d bytes (%s)", extensionLength, extensionType.String())
 			}
 
@@ -251,22 +256,17 @@ func (c *CIFHandshake) Unmarshal(data []byte) error {
 
 			c.PacketFilter = strings.TrimRight(b.String(), "\x00")
 		} else if extensionType == EXTTYPE_GROUP {
-			// Skip unimplemented extensions
-			if len(pivot) < extensionLength {
+			// As libsrt, accept a longer extension, only the first two words are defined
+			if extensionLength < 8 {
 				return fmt.Errorf("invalid extension length of %d bytes (%s)", extensionLength, extensionType.String())
 			}
-		} else {
-			// Skip unknown extensions
-			if len(pivot) < extensionLength {
-				return fmt.Errorf("invalid extension length of %d bytes (%s)", extensionLength, extensionType.String())
-			}
+
+			c.HasGroup = c.Version == 5 // HSv4 has no extensions
+			c.GroupID = binary.BigEndian.Uint32(pivot[0:])
+			c.GroupData = binary.BigEndian.Uint32(pivot[4:])
 		}
 
-		if len(pivot) > extensionLength {
-			pivot = pivot[extensionLength:]
-		} else {
-			break
-		}
+		pivot = pivot[extensionLength:]
 	}
 
 	return nil
@@ -297,15 +297,7 @@ func (c *CIFHandshake) Marshal(w io.Writer) error {
 			c.ExtensionField = c.ExtensionField | 2
 		}
 
-		if c.HasSID {
-			c.ExtensionField = c.ExtensionField | 4
-		}
-
-		if c.HasCongestionCtl {
-			c.ExtensionField = c.ExtensionField | 4
-		}
-
-		if c.HasFilter {
+		if c.HasSID || c.HasCongestionCtl || c.HasFilter || c.HasGroup {
 			c.ExtensionField = c.ExtensionField | 4
 		}
 	} else {
@@ -439,6 +431,14 @@ func (c *CIFHandshake) Marshal(w io.Writer) error {
 
 			w.Write(buffer[:4])
 		}
+	}
+
+	if c.HasGroup {
+		binary.BigEndian.PutUint16(buffer[0:], EXTTYPE_GROUP.Value())
+		binary.BigEndian.PutUint16(buffer[2:], 2)
+		binary.BigEndian.PutUint32(buffer[4:], c.GroupID)
+		binary.BigEndian.PutUint32(buffer[8:], c.GroupData)
+		w.Write(buffer[:12])
 	}
 
 	return nil

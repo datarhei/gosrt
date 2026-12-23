@@ -10,6 +10,7 @@ Upgrade note: the receive buffer is now bounded, by default to 8192 packets as i
 
 ### Added
 
+- Connection bonding, compatible with the groups of libsrt. A listener with `GroupConnect` accepts broadcast and main/backup groups as one connection, and `DialGroup` sends a stream over several links (broadcast). See "Connection bonding" in the README. `Config.Validate` accepts `GroupConnect` now, unless `PacketFilter` is set (#201).
 - `PktRecvDuplicate` and `ByteRecvDuplicate` in the statistics count the packets that arrived while they already were in the receive buffer, e.g. because they have been retransmitted unnecessarily.
 - `ConnRequest.SetReceiverLatency` and `ConnRequest.SetPeerLatency` let a listener set the latency of a single connection request before `Accept`, instead of the `ReceiverLatency` and `PeerLatency` of its config. As with the config, the larger of it and the latency the caller advertises is used. The values are limited to 0 to 65,535 ms, the range of the handshake. Own implementations of the `ConnRequest` interface need the new methods (breaking change) (#181).
 - `Conn.CloseReason` returns why a connection has been closed: `ErrClosed`, `ErrPeerShutdown`, `ErrPeerIdleTimeout`, `ErrSequenceDiscrepancy`, `ErrKeyMaterial`, or `ErrHandshake`, possibly wrapped with details. Use `errors.Is` to check for it. `Read` and `Write` still return `io.EOF` after a close. Own implementations of the `Conn` interface need the new method (breaking change).
@@ -28,6 +29,7 @@ Upgrade note: the receive buffer is now bounded, by default to 8192 packets as i
 - `PktFlowWindow` in the statistics is the flow window the peer grants instead of `FC`, and `PktFlightSize` is the number of packets that have been sent but not acknowledged yet, instead of the number of packets that haven't been sent yet.
 - `SendBufferSize` (`sndbuf`) has no effect, which is documented now. It's accepted for compatibility with libsrt, the sender's buffer is bounded by time.
 - Drop requests (DROPREQ) only take the part of their range into account that is within the receive buffer, as in libsrt. Before, a request that reached more than `FC` packets past the ACK point was ignored completely.
+- Without `GroupConnect`, a listener rejects a caller that is a member of a group (connection bonding) with `REJ_GROUP`, as a libsrt built with bonding does without `SRTO_GROUPCONNECT`. Before, the request was passed to the application and could be accepted, but the caller dropped the connection right after the response (#200).
 
 ### Removed
 

@@ -316,6 +316,8 @@ type srtConnConfig struct {
 	onSend                      func(p packet.Packet)
 	onShutdown                  func(*srtConn)
 	logger                      Logger
+	group                       *group     // optional, makes this the connection of a group
+	link                        *groupLink // optional, makes this a link of a group
 }
 
 func newSRTConn(config srtConnConfig) *srtConn {
@@ -410,6 +412,11 @@ func newSRTConn(config srtConnConfig) *srtConn {
 		c.recvBufferPackets = c.config.receiveBufferPackets()
 	}
 
+	sendACK, sendNAK := c.sendACK, c.sendNAK
+	if config.group != nil {
+		sendACK, sendNAK = config.group.sendACK, config.group.sendNAK
+	}
+
 	// 4.8.1.  Packet Acknowledgement (ACKs, ACKACKs) -> periodicACK = 10 milliseconds
 	// 4.8.2.  Packet Retransmission (NAKs) -> periodicNAK at least 20 milliseconds
 	c.recv = live.NewReceiver(live.ReceiveConfig{
@@ -418,8 +425,8 @@ func newSRTConn(config srtConnConfig) *srtConn {
 		PeriodicNAKInterval:   20_000,
 		ReorderTolerance:      c.config.LossMaxTTL,
 		BufferPackets:         c.recvBufferPackets,
-		OnSendACK:             c.sendACK,
-		OnSendNAK:             c.sendNAK,
+		OnSendACK:             sendACK,
+		OnSendNAK:             sendNAK,
 		OnDeliver:             c.deliver,
 		OnSequenceDiscrepancy: func(seq circular.Number) {
 			c.log("connection:close", func() string {
@@ -448,6 +455,14 @@ func newSRTConn(config srtConnConfig) *srtConn {
 		FlowWindow:            config.peerFlowWindow,
 		OnDeliver:             c.pop,
 	})
+
+	if config.link != nil {
+		c.recv = config.link
+	} else if config.group != nil {
+		config.group.Sender = c.snd
+		c.snd = config.group
+		c.rtt = rtt{}
+	}
 
 	c.ctx, c.cancelCtx = context.WithCancel(context.Background())
 
@@ -1020,7 +1035,10 @@ func (c *srtConn) handleDataPacket(p packet.Packet) {
 
 	header.PktTsbpdTime = uint64(int64(c.tsbpdTimeBase+tsbpdTimeBaseOffset+uint64(header.Timestamp)+c.tsbpdDelay) + c.tsbpdPeerOffset + c.tsbpdDrift)
 
-	c.log("data:recv:dump", func() string { return p.Dump() })
+	// The link of a group has already logged the packet, before decrypting it
+	if _, ok := c.snd.(*group); !ok {
+		c.log("data:recv:dump", func() string { return p.Dump() })
+	}
 
 	// As libsrt, packets that can't be decrypted, unencrypted packets on an encrypted connection,
 	// and encrypted packets on a connection without a key are dropped.
@@ -1109,6 +1127,14 @@ func abs64(x int64) int64 {
 // the RTT measured with it. If the drift has been updated, the TSBPD time of the following packets
 // will be corrected accordingly.
 func (c *srtConn) addDriftSample(timestamp uint32, rtt time.Duration) {
+	link, grouped := c.recv.(*groupLink)
+	if grouped {
+		link.group.recvLock.Lock()
+		defer link.group.recvLock.Unlock()
+
+		c = link.group.conn
+	}
+
 	// The drift is relative to the offset of the peer's clock, which is known with the first data packet.
 	if !c.havePeerOffset {
 		return
@@ -1116,6 +1142,14 @@ func (c *srtConn) addDriftSample(timestamp uint32, rtt time.Duration) {
 
 	arrival := int64(c.tsbpdTimeBase + c.getTimestamp())
 	pktBaseTime := c.controlBaseTime(timestamp, arrival)
+
+	// The links of a group share its time base, but not their delay. libsrt traces the drift per link and applies the
+	// result to all of them (CUDTGroup::synchronizeDrift). Here, every link moves it in small steps, such that a
+	// slower, stalled, or lost link doesn't make the delivery jump.
+	if grouped {
+		c.tsbpdDrift += min(max(arrival-pktBaseTime-c.tsbpdDrift, -50), 50)
+		return
+	}
 
 	if !c.driftTracer.addSample(arrival, pktBaseTime, rtt.Microseconds()) {
 		return
