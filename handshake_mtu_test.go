@@ -383,3 +383,80 @@ func TestListenAnnouncesNegotiatedMSS(t *testing.T) {
 	waitOrFail(t, received.Done(), 5*time.Second, "the listener didn't receive all the data")
 	require.Equal(t, bytes.Repeat(payload, writes), []byte(received.String()))
 }
+
+// packetSizes connects a caller with dialConfig to a listener with listenConfig, writes data from the sender
+// (the caller if callerSends, otherwise the listener) and returns the payload sizes of the packets that arrive.
+func packetSizes(t *testing.T, listenConfig, dialConfig Config, callerSends bool, data []byte) []int {
+	ln, err := Listen("srt", "127.0.0.1:6003", listenConfig)
+	require.NoError(t, err)
+	defer ln.Close()
+
+	mode := SUBSCRIBE
+	if callerSends {
+		mode = PUBLISH
+	}
+
+	accepted := make(chan Conn, 1)
+	go func() {
+		conn, _, err := ln.Accept(func(req ConnRequest) ConnType { return mode })
+		if err == nil {
+			accepted <- conn
+		}
+	}()
+
+	caller, err := Dial("srt", "127.0.0.1:6003", dialConfig)
+	require.NoError(t, err)
+	defer caller.Close()
+
+	var server Conn
+	select {
+	case server = <-accepted:
+	case <-time.After(2 * time.Second):
+		require.FailNow(t, "connection hasn't been accepted")
+	}
+	defer server.Close()
+
+	sender, receiver := server, caller
+	if callerSends {
+		sender, receiver = caller, server
+	}
+
+	_, err = sender.Write(data)
+	require.NoError(t, err)
+
+	sizes := []int{}
+	total := 0
+	for total < len(data) {
+		require.NoError(t, receiver.SetReadDeadline(time.Now().Add(2*time.Second)))
+		p, err := receiver.ReadPacket()
+		require.NoError(t, err)
+		sizes = append(sizes, len(p.Data()))
+		total += len(p.Data())
+	}
+
+	return sizes
+}
+
+func TestPayloadSizeIsCappedByTheMSS(t *testing.T) {
+	data := make([]byte, 3*1316)
+
+	// The side with the smaller MSS
+	smallMSS := func(mss uint32) Config {
+		config := DefaultConfig()
+		config.MSS = mss
+		config.PayloadSize = mss - SRT_HEADER_SIZE - UDP_HEADER_SIZE
+		return config
+	}
+
+	// The sending side with a configured payload size of 1316 bytes, as for MPEG-TS
+	mpegts := DefaultConfig()
+	mpegts.PayloadSize = 1316
+
+	// As in libsrt, the configured payload size is kept if it fits into the negotiated MSS ...
+	require.Equal(t, []int{1316, 1316, 1316}, packetSizes(t, smallMSS(1400), mpegts, true, data), "caller")
+	require.Equal(t, []int{1316, 1316, 1316}, packetSizes(t, mpegts, smallMSS(1400), false, data), "listener")
+
+	// ... and capped if it doesn't
+	require.Equal(t, []int{956, 956, 956, 956, 124}, packetSizes(t, smallMSS(1000), mpegts, true, data), "caller")
+	require.Equal(t, []int{956, 956, 956, 956, 124}, packetSizes(t, mpegts, smallMSS(1000), false, data), "listener")
+}

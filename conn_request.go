@@ -200,8 +200,9 @@ func newConnRequest(ln *listener, p packet.Packet) *connRequest {
 
 		// If the peer has a smaller MTU size, adjust to it
 		if cif.MaxTransmissionUnitSize < config.MSS {
+			// As in libsrt, the configured payload size is kept, unless it doesn't fit into the smaller MSS
 			config.MSS = cif.MaxTransmissionUnitSize
-			config.PayloadSize = config.MSS - SRT_HEADER_SIZE - UDP_HEADER_SIZE
+			config.PayloadSize = min(config.PayloadSize, config.MSS-SRT_HEADER_SIZE-UDP_HEADER_SIZE)
 		}
 
 		// We only support HSv4 and HSv5

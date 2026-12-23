@@ -29,6 +29,7 @@ Upgrade note: the receive buffer is now bounded, by default to 8192 packets as i
 
 ### Fixed
 
+- With a peer with a smaller MSS, the configured `PayloadSize` was replaced by the largest payload that fits into that MSS, e.g. 1316 bytes became 1356 bytes. As in libsrt, the configured payload size is kept, unless it doesn't fit into the negotiated MSS (#184).
 - A dialer processed a duplicate INDUCTION response again. It sent another conclusion request and, with a passphrase, created a new key, while the connection used the first one. A duplicate INDUCTION is now ignored (#185).
 - A dialer processed handshake responses that arrived after its handshake had a result. A repeated CONCLUSION created another connection and could block the dialer's reader. They are now ignored and logged on the topic `handshake:recv:error`.
 - A listener with a smaller MSS than the caller announced the caller's MSS in its conclusion response. The caller kept sending packets that were too large for the listener, and they got truncated. The listener now announces the smaller MSS, as libsrt does.

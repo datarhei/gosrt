@@ -606,8 +606,9 @@ func (dl *dialer) handleHandshake(p packet.Packet) {
 				return
 			}
 
+			// As in libsrt, the configured payload size is kept, unless it doesn't fit into the smaller MSS
 			dl.config.MSS = cif.MaxTransmissionUnitSize
-			dl.config.PayloadSize = dl.config.MSS - SRT_HEADER_SIZE - UDP_HEADER_SIZE
+			dl.config.PayloadSize = min(dl.config.PayloadSize, dl.config.MSS-SRT_HEADER_SIZE-UDP_HEADER_SIZE)
 		}
 
 		// Create a new connection
