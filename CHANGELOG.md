@@ -29,6 +29,8 @@ Upgrade note: the receive buffer is now bounded, by default to 8192 packets as i
 
 ### Fixed
 
+- A dialer processed a duplicate INDUCTION response again. It sent another conclusion request and, with a passphrase, created a new key, while the connection used the first one. A duplicate INDUCTION is now ignored (#185).
+- A dialer processed handshake responses that arrived after its handshake had a result. A repeated CONCLUSION created another connection and could block the dialer's reader. They are now ignored and logged on the topic `handshake:recv:error`.
 - A listener with a smaller MSS than the caller announced the caller's MSS in its conclusion response. The caller kept sending packets that were too large for the listener, and they got truncated. The listener now announces the smaller MSS, as libsrt does.
 - A listener ignored a repeated conclusion handshake from a caller whose connection it had already accepted. A caller whose conclusion response got lost, e.g. libsrt, timed out. The listener now sends the response again, as libsrt does (#138).
 - `Listen` rejected a host name in the address, e.g. `localhost:6000`, with "listen: invalid address" since v0.11.0. A host name is resolved again.
@@ -40,6 +42,7 @@ Upgrade note: the receive buffer is now bounded, by default to 8192 packets as i
 
 ### Security
 
+- A dialer with a passphrase sent its data unencrypted if the listener answered with a CONCLUSION instead of an INDUCTION, because that skipped the setup of the encryption. The dialer now only accepts a CONCLUSION after its own conclusion request (#185).
 - On Windows, a single UDP datagram larger than the MSS stopped a listener or dialer. Such datagrams are now dropped, as libsrt does, and logged on the topic `packet:recv:error`. On other systems they were truncated and parsed (#188).
 
 ## [v0.14.0] - 2026-12-15

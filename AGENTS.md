@@ -69,7 +69,8 @@ The project is before 1.0.0: API breaks are allowed, but they have to be marked 
 Bugs that exist on `main` and are not fixed yet:
 
 - HSv4: `sendHSRequests` and `sendKMRequests` send the HSREQ/KMREQ only once and never repeat them.
-- Dialer: the induction handshake is never retransmitted. After a failed `crypto.New`, `handleHandshake` doesn't return. Duplicate handshake responses can block the dialer's reader or create a second connection.
+- Dialer: the induction handshake is never retransmitted.
+- Dialer (HSv5): a KM error response (`KM_NOSECRET`, `KM_BADSECRET`) fails the handshake parser, because it has no key length, so the dial times out instead of reporting a wrong or missing passphrase.
 - `handleKeepAlive` echoes every KEEPALIVE back, which would ping-pong between two peers that both echo.
 - `handleACKACK` prunes old ACK numbers with a plain `<`, which isn't wrap-aware.
 - The live sender retransmits NAKed packets in reverse order, and the message number is always 1.
