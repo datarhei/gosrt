@@ -10,6 +10,7 @@ Upgrade note: the receive buffer is now bounded, by default to 8192 packets as i
 
 ### Added
 
+- `ConnRequest.SetReceiverLatency` and `ConnRequest.SetPeerLatency` let a listener set the latency of a single connection request before `Accept`, instead of the `ReceiverLatency` and `PeerLatency` of its config. As with the config, the larger of it and the latency the caller advertises is used. The values are limited to 0 to 65,535 ms, the range of the handshake. Own implementations of the `ConnRequest` interface need the new methods (breaking change) (#181).
 - `Conn.CloseReason` returns why a connection has been closed: `ErrClosed`, `ErrPeerShutdown`, `ErrPeerIdleTimeout`, `ErrSequenceDiscrepancy`, `ErrKeyMaterial`, or `ErrHandshake`, possibly wrapped with details. Use `errors.Is` to check for it. `Read` and `Write` still return `io.EOF` after a close. Own implementations of the `Conn` interface need the new method (breaking change).
 - The statistics report the packets that didn't fit into the receive buffer (`PktRecvBufferFull`, also counted in `PktRecvDrop`), the capacity of the receive buffer (`PktRecvBufSize`), and its available space (`ByteAvailRecvBuf`, the available packets times the MSS, as in libsrt).
 - Packets that don't fit into the receive buffer are logged on the topic `data:recv:bufferfull`, the first one right away and later ones at most every 10 s.
