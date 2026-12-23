@@ -185,6 +185,9 @@ func DialWithContext(ctx context.Context, network, address string, config Config
 			}
 
 			if n > MAX_MSS_SIZE {
+				dl.log("packet:recv:error", func() string {
+					return fmt.Sprintf("dropped a datagram of %d bytes, larger than the maximum MSS (%d bytes)", n, MAX_MSS_SIZE)
+				})
 				continue
 			}
 

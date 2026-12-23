@@ -1017,7 +1017,10 @@ func TestListenHostName(t *testing.T) {
 // On Windows, the read of such a datagram used to fail and close the listener.
 // Elsewhere it was truncated to the MSS and processed.
 func TestListenOversizedDatagram(t *testing.T) {
-	ln, err := Listen("srt", "127.0.0.1:6003", DefaultConfig())
+	config := DefaultConfig()
+	config.Logger = NewLogger([]string{"packet:recv:error"})
+
+	ln, err := Listen("srt", "127.0.0.1:6003", config)
 	require.NoError(t, err)
 	defer ln.Close()
 
@@ -1056,6 +1059,15 @@ func TestListenOversizedDatagram(t *testing.T) {
 	conn.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
 	_, err = conn.Read(make([]byte, 2048))
 	require.ErrorIs(t, err, os.ErrDeadlineExceeded)
+
+	// the dropped datagram is logged
+	select {
+	case l := <-config.Logger.Listen():
+		require.Equal(t, "packet:recv:error", l.Topic)
+		require.Contains(t, l.Message, "dropped a datagram of 2000 bytes")
+	case <-time.After(time.Second):
+		require.FailNow(t, "the dropped datagram hasn't been logged")
+	}
 
 	c, err := Dial("srt", "127.0.0.1:6003", DefaultConfig())
 	require.NoError(t, err)

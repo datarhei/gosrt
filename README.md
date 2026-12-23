@@ -529,6 +529,7 @@ handshake:send:cif
 handshake:send:dump
 listen
 packet:recv:dump
+packet:recv:error
 packet:send:dump
 packet:send:error
 pubsub:close

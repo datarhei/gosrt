@@ -270,6 +270,9 @@ func Listen(network, address string, config Config) (Listener, error) {
 			}
 
 			if n > int(config.MSS) {
+				ln.log("packet:recv:error", func() string {
+					return fmt.Sprintf("dropped a datagram of %d bytes from %s, larger than the MSS (%d bytes)", n, addr, config.MSS)
+				})
 				continue
 			}
 

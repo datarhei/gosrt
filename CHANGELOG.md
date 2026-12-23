@@ -38,6 +38,10 @@ Upgrade note: the receive buffer is now bounded, by default to 8192 packets as i
 - `Write` on a closed connection reported success about every second time, and the data was lost.
 - With a smaller MSS of the peer, the receive buffer had more packets than the flow window that had been announced in the handshake.
 
+### Security
+
+- On Windows, a single UDP datagram larger than the MSS stopped a listener or dialer. Such datagrams are now dropped, as libsrt does, and logged on the topic `packet:recv:error`. On other systems they were truncated and parsed (#188).
+
 ## [v0.14.0] - 2026-12-15
 
 ### Added
