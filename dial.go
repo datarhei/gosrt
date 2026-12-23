@@ -46,6 +46,9 @@ type dialer struct {
 	connLock sync.RWMutex
 	connChan chan connResponse
 
+	// The handshake has a result, see handshakeResult. Only used by the reader.
+	handshakeDone bool
+
 	start time.Time
 
 	rcvQueue chan packet.Packet // for packets that come from the wire
@@ -333,6 +336,13 @@ func (dl *dialer) send(p packet.Packet) {
 	}
 }
 
+// handshakeResult reports the result of the handshake to DialWithContext. There is only one result: any handshake
+// packet that arrives afterwards is ignored. Only called by the reader.
+func (dl *dialer) handshakeResult(response connResponse) {
+	dl.handshakeDone = true
+	dl.connChan <- response
+}
+
 func (dl *dialer) handleHandshake(p packet.Packet) {
 	cif := &packet.CIFHandshake{}
 
@@ -343,6 +353,15 @@ func (dl *dialer) handleHandshake(p packet.Packet) {
 
 	if err != nil {
 		dl.log("handshake:recv:error", func() string { return err.Error() })
+		return
+	}
+
+	// The handshake has a result already, e.g. a repeated CONCLUSION after the connection has been established.
+	// Processing it again would create another connection.
+	if dl.handshakeDone {
+		dl.log("handshake:recv:error", func() string {
+			return fmt.Sprintf("ignored %s handshake, the handshake is finished", cif.HandshakeType.String())
+		})
 		return
 	}
 
@@ -362,10 +381,10 @@ func (dl *dialer) handleHandshake(p packet.Packet) {
 		}
 
 		if cif.Version < 4 || cif.Version > 5 {
-			dl.connChan <- connResponse{
+			dl.handshakeResult(connResponse{
 				conn: nil,
 				err:  fmt.Errorf("peer responded with unsupported handshake version (%d)", cif.Version),
-			}
+			})
 
 			return
 		}
@@ -397,10 +416,12 @@ func (dl *dialer) handleHandshake(p packet.Packet) {
 
 			cr, err := crypto.New(keylen)
 			if err != nil {
-				dl.connChan <- connResponse{
+				dl.handshakeResult(connResponse{
 					conn: nil,
 					err:  fmt.Errorf("failed creating crypto context: %w", err),
-				}
+				})
+
+				return
 			}
 
 			dl.crypto = cr
@@ -410,10 +431,10 @@ func (dl *dialer) handleHandshake(p packet.Packet) {
 		if cif.Version == 5 {
 			// Verify magic number
 			if cif.ExtensionField != 0x4A17 {
-				dl.connChan <- connResponse{
+				dl.handshakeResult(connResponse{
 					conn: nil,
 					err:  fmt.Errorf("peer sent the wrong magic number"),
-				}
+				})
 
 				return
 			}
@@ -448,10 +469,10 @@ func (dl *dialer) handleHandshake(p packet.Packet) {
 				cif.SRTKM = &packet.CIFKeyMaterialExtension{}
 
 				if err := dl.crypto.MarshalKM(cif.SRTKM, dl.config.Passphrase, packet.EvenKeyEncrypted); err != nil {
-					dl.connChan <- connResponse{
+					dl.handshakeResult(connResponse{
 						conn: nil,
 						err:  err,
-					}
+					})
 
 					return
 				}
@@ -476,10 +497,10 @@ func (dl *dialer) handleHandshake(p packet.Packet) {
 	} else if cif.HandshakeType == packet.HSTYPE_CONCLUSION {
 		// Only accept the version from the INDUCTION, which also set up the crypto context
 		if dl.version == 0 || cif.Version != dl.version {
-			dl.connChan <- connResponse{
+			dl.handshakeResult(connResponse{
 				conn: nil,
 				err:  fmt.Errorf("peer responded with an unexpected CONCLUSION (version %d)", cif.Version),
-			}
+			})
 
 			return
 		}
@@ -489,10 +510,10 @@ func (dl *dialer) handleHandshake(p packet.Packet) {
 
 		if cif.Version == 5 {
 			if cif.SRTHS == nil {
-				dl.connChan <- connResponse{
+				dl.handshakeResult(connResponse{
 					conn: nil,
 					err:  fmt.Errorf("missing handshake extension"),
-				}
+				})
 				return
 			}
 
@@ -500,10 +521,10 @@ func (dl *dialer) handleHandshake(p packet.Packet) {
 			if cif.SRTHS.SRTVersion < dl.config.MinVersion {
 				dl.sendShutdown(cif.SRTSocketId)
 
-				dl.connChan <- connResponse{
+				dl.handshakeResult(connResponse{
 					conn: nil,
 					err:  fmt.Errorf("peer SRT version is not sufficient"),
-				}
+				})
 
 				return
 			}
@@ -512,10 +533,10 @@ func (dl *dialer) handleHandshake(p packet.Packet) {
 			if !cif.SRTHS.SRTFlags.TSBPDSND || !cif.SRTHS.SRTFlags.TSBPDRCV || !cif.SRTHS.SRTFlags.TLPKTDROP || !cif.SRTHS.SRTFlags.PERIODICNAK || !cif.SRTHS.SRTFlags.REXMITFLG {
 				dl.sendShutdown(cif.SRTSocketId)
 
-				dl.connChan <- connResponse{
+				dl.handshakeResult(connResponse{
 					conn: nil,
 					err:  fmt.Errorf("peer doesn't agree on SRT flags"),
-				}
+				})
 
 				return
 			}
@@ -524,10 +545,10 @@ func (dl *dialer) handleHandshake(p packet.Packet) {
 			if cif.SRTHS.SRTFlags.STREAM {
 				dl.sendShutdown(cif.SRTSocketId)
 
-				dl.connChan <- connResponse{
+				dl.handshakeResult(connResponse{
 					conn: nil,
 					err:  fmt.Errorf("peer doesn't support live streaming"),
-				}
+				})
 
 				return
 			}
@@ -549,10 +570,10 @@ func (dl *dialer) handleHandshake(p packet.Packet) {
 					if err != nil {
 						dl.sendShutdown(cif.SRTSocketId)
 
-						dl.connChan <- connResponse{
+						dl.handshakeResult(connResponse{
 							conn: nil,
 							err:  fmt.Errorf("incompatible packet filter (local %q, peer %q): %w", dl.config.PacketFilter, peerFilter, err),
-						}
+						})
 
 						return
 					}
@@ -577,10 +598,10 @@ func (dl *dialer) handleHandshake(p packet.Packet) {
 			if cif.MaxTransmissionUnitSize < MIN_MSS_SIZE {
 				dl.sendShutdown(cif.SRTSocketId)
 
-				dl.connChan <- connResponse{
+				dl.handshakeResult(connResponse{
 					conn: nil,
 					err:  fmt.Errorf("effective MSS too small (%d bytes) to fit the minimal payload size (%d bytes)", cif.MaxTransmissionUnitSize, MIN_PAYLOAD_SIZE),
-				}
+				})
 
 				return
 			}
@@ -614,10 +635,10 @@ func (dl *dialer) handleHandshake(p packet.Packet) {
 
 		dl.log("connection:new", func() string { return fmt.Sprintf("%#08x (%s)", conn.SocketId(), conn.StreamId()) })
 
-		dl.connChan <- connResponse{
+		dl.handshakeResult(connResponse{
 			conn: conn,
 			err:  nil,
-		}
+		})
 	} else {
 		var err error
 
@@ -627,10 +648,10 @@ func (dl *dialer) handleHandshake(p packet.Packet) {
 			err = fmt.Errorf("unsupported handshake: %s", cif.HandshakeType.String())
 		}
 
-		dl.connChan <- connResponse{
+		dl.handshakeResult(connResponse{
 			conn: nil,
 			err:  err,
-		}
+		})
 	}
 }
 

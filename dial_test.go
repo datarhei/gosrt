@@ -741,3 +741,41 @@ func TestDialHandshakeChecks(t *testing.T) {
 		})
 	}
 }
+
+func TestDialIgnoresHandshakeAfterResult(t *testing.T) {
+	// The listener answers the conclusion request three times. The first answer establishes the connection, the
+	// others are ignored, instead of creating more connections and blocking the dialer's reader.
+	ln, err := net.ListenPacket("udp", "127.0.0.1:6003")
+	require.NoError(t, err)
+	done := make(chan struct{})
+	go func() {
+		answerHandshake(t, ln, func(cif *packet.CIFHandshake) []*packet.CIFHandshake {
+			if cif.HandshakeType != packet.HSTYPE_CONCLUSION {
+				return nil
+			}
+			first, second := *cif, *cif
+			return []*packet.CIFHandshake{&first, &second}
+		})
+		close(done)
+	}()
+	defer func() {
+		ln.Close()
+		<-done
+	}()
+
+	config := DefaultConfig()
+	config.Logger = NewLogger([]string{"handshake:recv:error"})
+
+	conn, err := Dial("srt", "127.0.0.1:6003", config)
+	require.NoError(t, err)
+	defer conn.Close()
+
+	for range 2 {
+		select {
+		case l := <-config.Logger.Listen():
+			require.Equal(t, "ignored CONCLUSION handshake, the handshake is finished", l.Message)
+		case <-time.After(time.Second):
+			require.FailNow(t, "a repeated conclusion response hasn't been ignored")
+		}
+	}
+}
