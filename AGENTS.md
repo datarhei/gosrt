@@ -16,6 +16,7 @@ The project is before 1.0.0: API breaks are allowed, but they have to be marked 
 
 - Package `srt` (repository root): the public API.
   - `dial.go` (caller, `Dial`, `DialWithContext`), `listen.go` (listener, `Listen`, `Accept2`), `conn_request.go` (incoming handshake, `ConnRequest`, rejection reasons), `server.go` and `pubsub.go` (helpers for streaming servers).
+  - `group.go`: connection bonding (`DialGroup`, and the groups a listener accepts with `GroupConnect`). The connection of a group is an `srtConn` that is fed by the connections of its links.
   - `connection.go`: `srtConn`, one per connection. The core of the protocol: packet handling, ACK/NAK/ACKACK, KM, TSBPD time, close reasons.
   - `config.go` (`Config`, URL parsing, `Validate`, receive buffer sizing), `statistics.go`, `drift.go` (drift tracer), `log.go` (topic logger), `packet_conn.go` and `net*.go` (sockets, per-OS socket options).
 - `congestion`: the `Sender`/`Receiver` interfaces, their statistics, and the optional interfaces (`ReceiverDropper`, `ReceiverPacketDropper`, `ReceiverBuffer`, `SenderFlowWindow`).
@@ -80,6 +81,6 @@ The API needs a clean-up before 1.0:
 
 - Errors and close reasons: return `io.EOF` only for a graceful close by the peer (as the `io` package requires, unwrapped), and wrapped errors for everything else (like `net.ErrClosed`), then decide whether `CloseReason()` stays.
 - Deprecated API (`Listener.Accept`, `ConnRequest.SetRejectionReason`).
-- `Config` fields that are accepted but have no effect (`SendBufferSize`, `GroupConnect`, `IPv6Only`, `MessageAPI`, and others).
+- `Config` fields that are accepted but have no effect (`SendBufferSize`, `IPv6Only`, `MessageAPI`, and others).
 - Misspelled constants in package `packet` (`CRTLTYPE_DROPREQ`, `CRTLTYPE_PEERERROR`).
 - The optional interfaces in package `congestion` could become part of the main interfaces.

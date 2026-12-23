@@ -26,6 +26,15 @@ func TestValidateFC(t *testing.T) {
 	require.NoError(t, config.Validate())
 }
 
+func TestValidateGroupConnect(t *testing.T) {
+	config := DefaultConfig()
+	config.GroupConnect = true
+	require.NoError(t, config.Validate())
+
+	config.PacketFilter = "fec,cols:10"
+	require.ErrorContains(t, config.Validate(), "not supported together with PacketFilter")
+}
+
 func TestMarshalUnmarshal(t *testing.T) {
 	wantConfig := Config{
 		Congestion:            "xxx",

@@ -34,10 +34,10 @@ Congestion Control (FileCC) are not implemented.
 | ✅  | NAK and Peridoc NAK                       |
 | ✅  | Encryption                                |
 | ✅  | Packet Filtering (FEC)                    |
+| ✅  | Connection Bonding                        |
 | ❌  | Buffer mode                               |
 | ❌  | Rendezvous Handshake                      |
 | ❌  | File Transfer Congestion Control (FileCC) |
-| ❌  | Connection Bonding                        |
 
 The parts that are implemented are based on what has been published in the SRT RFC.
 
@@ -110,6 +110,27 @@ conn, err := srt.Dial("srt", "golang.org:6000", config)
 if err != nil {
     // handle error
 }
+```
+
+## Connection bonding
+
+With connection bonding, a caller sends one stream over several links, e.g. two internet connections, so it survives the loss of a link. It is compatible with the groups of libsrt (v1.5 and later, built with `ENABLE_BONDING`) and needs HSv5.
+
+A listener accepts groups with `GroupConnect` (`groupconnect` in the URL), both broadcast groups, where all links carry everything, and main/backup groups. Without it, a caller that is a member of a group is rejected with `REJ_GROUP`. The application gets one connection request and one connection for the whole group. The connection is closed when its last link is closed.
+
+- The links after the first one are not shown to the application. They need the same StreamID, the same group ID, and the same passphrase as the first one. If you only accept certain addresses, use a passphrase as well. It doesn't stop somebody who can read the traffic: they can copy the handshake of a link, join the group with it, and put garbage into the stream, but they can't decrypt it.
+- The links join in `Accept2`, so keep calling it while a group is connected. `Server` does that.
+- The latency has to cover the difference in delay between the links.
+- A group has at most 8 links. `PacketFilter` can't be used together with `GroupConnect`.
+- In the statistics of the connection, the RTT and the counters of sent packets are 0. The counters of received packets include the copies from the other links, except for the unique ones.
+
+A caller uses `DialGroup`. It returns as soon as the first link is connected, sends every packet over all connected links, and dials lost links again:
+
+```go
+conn, err := srt.DialGroup(context.Background(), "srt", []srt.GroupLink{
+    {Address: "golang.org:6000", LocalAddr: &net.UDPAddr{IP: net.ParseIP("192.168.1.10")}},
+    {Address: "golang.org:6000", LocalAddr: &net.UDPAddr{IP: net.ParseIP("10.0.0.10")}},
+}, config)
 ```
 
 ## Listener example

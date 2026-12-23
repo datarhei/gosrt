@@ -356,13 +356,19 @@ func (r *receiver) push(pkt packet.Packet, dropped bool) {
 		return
 	}
 
+	var before *list.Element
+	inOrder := true
+
 	if pkt.Header().PacketSequenceNumber.Equals(r.maxSeenSequenceNumber.Inc()) {
 		// In order, the packet we expected
 		r.maxSeenSequenceNumber = r.skipDropped(pkt.Header().PacketSequenceNumber)
 	} else if pkt.Header().PacketSequenceNumber.Lte(r.maxSeenSequenceNumber) {
-		// Out of order, is it a missing piece? put it in the correct position
-		var before *list.Element
-		for e := r.packetList.Front(); e != nil; e = e.Next() {
+		r.unlose(pkt)
+
+		// Out of order, is it a missing piece? put it in the correct position. Search from the end, that's where the
+		// copies from the other links of a group are. A DROPREQ can extend maxSeen past the last buffered packet,
+		// so the end may be the correct position.
+		for e := r.packetList.Back(); e != nil; e = e.Prev() {
 			p := e.Value.(packet.Packet)
 
 			if p.Header().PacketSequenceNumber == pkt.Header().PacketSequenceNumber {
@@ -371,35 +377,21 @@ func (r *receiver) push(pkt packet.Packet, dropped bool) {
 				r.statistics.PktDuplicate++
 				r.statistics.ByteDuplicate += pktLen
 
-				r.unlose(pkt)
 				return
-			} else if p.Header().PacketSequenceNumber.Gt(pkt.Header().PacketSequenceNumber) {
-				before = e
+			} else if p.Header().PacketSequenceNumber.Lt(pkt.Header().PacketSequenceNumber) {
 				break
 			}
+
+			before = e
 		}
-		// A DROPREQ can extend maxSeen past the last buffered packet. Accept
-		// a packet in that tail if it arrives before the drop is acknowledged.
-		if dropped {
-			r.markDropped(pkt)
-		} else {
-			r.statistics.PktBuf++
-			r.statistics.PktUnique++
+
+		if !dropped {
 			r.statistics.PktLate++
-			r.statistics.ByteBuf += pktLen
-			r.statistics.ByteUnique += pktLen
 			r.statistics.ByteLate += pktLen
 		}
-		if before != nil {
-			r.packetList.InsertBefore(pkt, before)
-		} else {
-			r.packetList.PushBack(pkt)
-		}
-		r.unlose(pkt)
-		// Retransmissions count as sent in order; original late packets were reordered.
-		r.inserted(pkt.Header().RetransmittedPacketFlag)
 
-		return
+		// Retransmissions count as sent in order; original late packets were reordered.
+		inOrder = pkt.Header().RetransmittedPacketFlag
 	} else {
 		// Too far ahead, there are some missing sequence numbers. The NAK is sent immediately or,
 		// with a reorder tolerance (SRTO_LOSSMAXTTL), after that many more packets arrived.
@@ -423,9 +415,13 @@ func (r *receiver) push(pkt packet.Packet, dropped bool) {
 		r.statistics.ByteUnique += pktLen
 	}
 
-	r.packetList.PushBack(pkt)
+	if before != nil {
+		r.packetList.InsertBefore(pkt, before)
+	} else {
+		r.packetList.PushBack(pkt)
+	}
 
-	r.inserted(true)
+	r.inserted(inOrder)
 }
 
 // belated counts a packet that arrived too late, and updates the moving average of how late belated packets are, as

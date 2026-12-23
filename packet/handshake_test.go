@@ -225,6 +225,40 @@ func TestHandshakeV5UnsupportedExtension(t *testing.T) {
 	require.Equal(t, cif, cif2)
 }
 
+func TestHandshakeV5Group(t *testing.T) {
+	cif := &CIFHandshake{
+		Version:                     5,
+		InitialPacketSequenceNumber: circular.New(42, MAX_SEQUENCENUMBER),
+		HandshakeType:               HSTYPE_CONCLUSION,
+		HasGroup:                    true,
+		GroupID:                     0x40000001,
+		GroupData:                   0x01000000,
+	}
+
+	var buf bytes.Buffer
+
+	cif.Marshal(&buf)
+
+	// As libsrt sends it: type 8, a length of 2 words, the ID with bit 30 set, and the type broadcast without weight
+	require.Equal(t, "000800024000000101000000", hex.EncodeToString(buf.Bytes()[48:]))
+
+	cif2 := &CIFHandshake{}
+
+	require.NoError(t, cif2.Unmarshal(buf.Bytes()))
+	require.Equal(t, cif, cif2) // Including the extension field, whose config flag Marshal has set
+	require.Equal(t, uint16(4), cif2.ExtensionField)
+
+	// Too short, by its length field and by its data
+	require.Error(t, cif2.Unmarshal(append(buf.Bytes()[:48:48], 0, 8, 0, 1, 0x40, 0, 0, 1, 1, 0, 0, 0)))
+	require.Error(t, cif2.Unmarshal(buf.Bytes()[:56]))
+
+	// Version 4 has no groups
+	buf.Bytes()[3] = 4
+
+	require.NoError(t, cif2.Unmarshal(buf.Bytes()))
+	require.False(t, cif2.HasGroup)
+}
+
 func TestHandshakeString(t *testing.T) {
 	ip := srtnet.IP{}
 	ip.Parse("127.0.0.1")

@@ -82,6 +82,7 @@ type connRequest struct {
 	passphrase      string
 	passphraseWrong bool // SetPassphrase has been called with a passphrase that doesn't decrypt the caller's key
 	rejectionReason RejectionReason
+	group           *group // nil if this isn't a link of a group
 
 	// The size of the receive buffer in packets. As in libsrt, it's derived from the configured MSS, before the
 	// MSS is negotiated, such that it matches the flow window that is announced in the handshake.
@@ -293,11 +294,11 @@ func newConnRequest(ln *listener, p packet.Packet) *connRequest {
 				return nil
 			}
 
-			// We don't support groups (connection bonding). Reject the request, as a libsrt built with bonding does
-			// without SRTO_GROUPCONNECT. A caller in a group drops the connection if the response has no group.
-			if cif.HasGroup {
+			// Without GroupConnect, reject a member of a group (connection bonding), as a libsrt built with bonding
+			// does. It would drop the connection if the response has no group.
+			if cif.HasGroup && !config.GroupConnect {
 				cif.HandshakeType = packet.HandshakeType(REJ_GROUP)
-				ln.log("handshake:recv:error", func() string { return "groups (connection bonding) are not supported" })
+				ln.log("handshake:recv:error", func() string { return "groups (connection bonding) are not enabled" })
 				p.MarshalCIF(cif)
 				ln.log("handshake:send:dump", func() string { return p.Dump() })
 				ln.log("handshake:send:cif", func() string { return cif.String() })
@@ -388,6 +389,21 @@ func newConnRequest(ln *listener, p packet.Packet) *connRequest {
 			return nil
 		}
 
+		if cif.HasGroup {
+			key := groupKey{id: cif.GroupID, streamId: cif.StreamId}
+			req.group = ln.groups[key]
+
+			if req.group == nil {
+				req.group = &group{key: key, start: req.start, next: cif.InitialPacketSequenceNumber}
+				ln.groups[key] = req.group
+			} else if len(req.group.snapshot()) == 0 {
+				// The application hasn't answered the request of the first link yet, or the last link is gone.
+				// libsrt repeats its request every 250 ms, and DialGroup dials the link again.
+				ln.lock.Unlock()
+				return nil
+			}
+		}
+
 		// Already fill connsByPeer for this connection
 		ln.connsByPeer[newPeerKey(p.Header().Addr, cif.SRTSocketId)] = nil
 
@@ -402,6 +418,23 @@ func newConnRequest(ln *listener, p packet.Packet) *connRequest {
 
 		// We couldn't create a socketId: reject silently
 		if err != nil {
+			return nil
+		}
+
+		if req.group != nil && req.group.conn != nil {
+			// As with libsrt's srt_accept, the application gets one connection for a group. Unlike libsrt, which calls
+			// the listener callback for every link, it only sees the request of the first one, and its answer applies
+			// to the others. So it can't refuse a link by its address, only the passphrase protects the group.
+			first := req.group.conn.config
+			req.config.ReceiverLatency, req.config.PeerLatency = first.ReceiverLatency, first.PeerLatency
+
+			// SetPassphrase also fails if only one of the links is encrypted
+			if (req.IsEncrypted() || len(first.Passphrase) != 0) && req.SetPassphrase(first.Passphrase) != nil {
+				req.Reject(REJ_BADSECRET)
+			} else if _, err := req.Accept(); err != nil {
+				req.Reject(REJ_RESOURCE)
+			}
+
 			return nil
 		}
 
@@ -495,6 +528,9 @@ func (req *connRequest) Reject(reason RejectionReason) {
 
 	delete(req.ln.conns, req.socketId)
 	delete(req.ln.connsByPeer, newPeerKey(req.addr, req.peerSocketId))
+	if req.group != nil && req.group.conn == nil {
+		delete(req.ln.groups, req.group.key)
+	}
 }
 
 // generateSocketId generates an SRT SocketID that can be used for this connection
@@ -568,7 +604,7 @@ func (req *connRequest) Accept() (Conn, error) {
 	}
 
 	// Create a new connection
-	conn := newSRTConn(srtConnConfig{
+	conn := req.group.add(srtConnConfig{
 		version:                     req.handshake.Version,
 		localAddr:                   localAddr,
 		remoteAddr:                  req.addr,
@@ -588,6 +624,10 @@ func (req *connRequest) Accept() (Conn, error) {
 		onShutdown:                  req.ln.handleShutdown,
 		logger:                      req.config.Logger,
 	})
+
+	if conn == nil {
+		return nil, fmt.Errorf("the group can't take another link")
+	}
 
 	req.ln.log("connection:new", func() string { return fmt.Sprintf("%#08x (%s)", conn.SocketId(), conn.StreamId()) })
 
@@ -632,6 +672,10 @@ func (req *connRequest) Accept() (Conn, error) {
 
 	req.ln.conns[req.socketId] = conn
 	req.ln.connsByPeer[newPeerKey(req.addr, req.peerSocketId)] = conn
+
+	if req.group != nil {
+		return req.group.conn, nil
+	}
 
 	return conn, nil
 }

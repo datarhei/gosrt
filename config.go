@@ -50,7 +50,7 @@ type Config struct {
 	// SRTO_FC
 	FC uint32
 
-	// Accept group connections.
+	// Accept group connections (connection bonding).
 	// SRTO_GROUPCONNECT
 	GroupConnect bool
 
@@ -680,8 +680,8 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("config: FC must be at least %d", MIN_FC_PACKETS)
 	}
 
-	if c.GroupConnect {
-		return fmt.Errorf("config: GroupConnect is not supported")
+	if c.GroupConnect && len(c.PacketFilter) != 0 {
+		return fmt.Errorf("config: GroupConnect is not supported together with PacketFilter")
 	}
 
 	if c.IPTOS > 0 && c.IPTOS > 255 {
