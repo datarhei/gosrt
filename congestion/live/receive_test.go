@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/datarhei/gosrt/circular"
+	"github.com/datarhei/gosrt/congestion"
 	"github.com/datarhei/gosrt/packet"
 	"github.com/stretchr/testify/require"
 )
@@ -356,7 +357,9 @@ func TestRecvDropTooLate(t *testing.T) {
 
 	stats = recv.Stats()
 
-	require.Equal(t, uint64(1), stats.PktDrop)
+	// As in libsrt, a belated packet is counted as belated, not as dropped
+	require.Equal(t, uint64(1), stats.PktBelated)
+	require.Equal(t, uint64(0), stats.PktDrop)
 }
 
 func TestRecvDropAlreadyACK(t *testing.T) {
@@ -401,7 +404,9 @@ func TestRecvDropAlreadyACK(t *testing.T) {
 
 	stats = recv.Stats()
 
-	require.Equal(t, uint64(1), stats.PktDrop)
+	// As in libsrt, a packet below the ACK is counted as belated, not as dropped
+	require.Equal(t, uint64(1), stats.PktBelated)
+	require.Equal(t, uint64(0), stats.PktDrop)
 }
 
 func TestRecvDropAlreadyRecvNoACK(t *testing.T) {
@@ -454,7 +459,9 @@ func TestRecvDropAlreadyRecvNoACK(t *testing.T) {
 
 	stats = recv.Stats()
 
-	require.Equal(t, uint64(1), stats.PktDrop)
+	// A packet that is already in the buffer is a duplicate, not a dropped packet
+	require.Equal(t, uint64(1), stats.PktDuplicate)
+	require.Equal(t, uint64(0), stats.PktDrop)
 }
 
 func TestRecvFlush(t *testing.T) {
@@ -752,8 +759,8 @@ func TestRecvBelatedBelowACK(t *testing.T) {
 
 	require.Equal(t, uint64(1), recv.statistics.PktBelated)
 	require.Equal(t, uint64(4), recv.statistics.ByteBelated)
-	require.Equal(t, uint64(1), recv.statistics.PktDrop)
-	require.Equal(t, uint64(4), recv.statistics.ByteDrop)
+	require.Equal(t, uint64(0), recv.statistics.PktDrop)
+	require.Equal(t, uint64(0), recv.statistics.ByteDrop)
 	require.Equal(t, uint64(5), recv.statistics.PktBuf)
 }
 
@@ -1032,7 +1039,8 @@ func TestRecvReorderToleranceDuplicate(t *testing.T) {
 	}
 
 	require.Equal(t, uint64(28), recv.Stats().PktReorderTolerance)
-	require.Equal(t, uint64(2), recv.statistics.PktDrop)
+	require.Equal(t, uint64(2), recv.statistics.PktDuplicate)
+	require.Equal(t, uint64(0), recv.statistics.PktDrop)
 	require.Equal(t, 0, len(nakList))
 }
 
@@ -1292,7 +1300,9 @@ func TestRecvPushDroppedFillsGap(t *testing.T) {
 
 	require.Equal(t, []uint32{0, 2}, numbers)
 	require.Equal(t, uint64(1), recv.statistics.PktLoss)
-	require.Equal(t, uint64(2), recv.statistics.PktDrop)
+	// The placeholder is dropped, the retransmission below the ACK is belated
+	require.Equal(t, uint64(1), recv.statistics.PktDrop)
+	require.Equal(t, uint64(1), recv.statistics.PktBelated)
 	require.Equal(t, uint64(0), recv.statistics.PktLost)
 	require.Equal(t, uint64(0), recv.statistics.PktBuf)
 }
@@ -1377,7 +1387,8 @@ func TestRecvPushDroppedNextToSkippedGap(t *testing.T) {
 	require.Equal(t, uint32(3), ack)
 	require.Equal(t, []uint32{0}, numbers)
 	require.Equal(t, uint64(1), recv.statistics.PktLost)
-	require.Equal(t, uint64(1), recv.statistics.PktDrop)
+	// As in libsrt, the skipped packet is counted as dropped, as is the placeholder
+	require.Equal(t, uint64(2), recv.statistics.PktDrop)
 
 	// The dropped packet is not counted as lost when the stream goes on
 	push(3, false)
@@ -1647,4 +1658,64 @@ func TestRecvBufferDropRequestDoesNotMoveStart(t *testing.T) {
 		require.Equal(t, []uint32{bufferSeq(base, bufferTestPackets).Val()}, log.discrepancies)
 		require.Equal(t, 0, recv.packetList.Len())
 	}
+}
+
+func TestRecvDropCounting(t *testing.T) {
+	// As in libsrt, PktDrop counts the packets that aren't delivered: skipped, undecryptable, or not fitting into
+	// the receive buffer. Belated packets and duplicates are counted on their own.
+	numbers := []uint32{}
+	recv := mockLiveRecv(nil, nil, func(p packet.Packet) {
+		numbers = append(numbers, p.Header().PacketSequenceNumber.Val())
+	})
+
+	addr, _ := net.ResolveIPAddr("ip", "127.0.0.1")
+
+	push := func(seq uint32, pktTsbpdTime uint64, dropped bool) {
+		p := packet.NewPacket(addr)
+		p.Header().PacketSequenceNumber = circular.New(seq, packet.MAX_SEQUENCENUMBER)
+		p.Header().PktTsbpdTime = pktTsbpdTime
+		p.SetData(make([]byte, 100))
+
+		if dropped {
+			recv.PushDropped(p)
+		} else {
+			recv.Push(p)
+		}
+	}
+
+	// 2 doesn't arrive in time and is skipped
+	push(0, 10, false)
+	push(1, 10, false)
+	push(3, 10, false)
+	recv.Tick(20)
+
+	require.Equal(t, []uint32{0, 1, 3}, numbers)
+	require.Equal(t, uint64(1), recv.statistics.PktLost)
+	require.Equal(t, uint64(1), recv.statistics.PktDrop)
+	require.NotZero(t, recv.statistics.ByteDrop) // estimated from the average payload size
+
+	// A belated packet isn't dropped
+	push(2, 10, false)
+
+	require.Equal(t, uint64(1), recv.statistics.PktBelated)
+	require.Equal(t, uint64(1), recv.statistics.PktDrop)
+
+	// Neither is a duplicate
+	push(10, 1000, false)
+	push(10, 1000, false)
+
+	require.Equal(t, uint64(1), recv.statistics.PktDuplicate)
+	require.Equal(t, uint64(100), recv.statistics.ByteDuplicate)
+	require.Equal(t, uint64(1), recv.statistics.PktDrop)
+
+	// An undecryptable packet is dropped
+	push(11, 1000, true)
+
+	require.Equal(t, uint64(2), recv.statistics.PktDrop)
+
+	// A packet that doesn't fit into the receive buffer is dropped
+	push(3+congestion.DefaultBufferPackets, 1000, false)
+
+	require.Equal(t, uint64(1), recv.statistics.PktBufferFull)
+	require.Equal(t, uint64(3), recv.statistics.PktDrop)
 }

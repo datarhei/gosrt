@@ -301,24 +301,19 @@ func (r *receiver) push(pkt packet.Packet, dropped bool) {
 	r.avgPayloadSize = 0.875*r.avgPayloadSize + 0.125*float64(pktLen)
 
 	if pkt.Header().PacketSequenceNumber.Lte(r.lastDeliveredSequenceNumber) {
-		// Too old, because up until r.lastDeliveredSequenceNumber, we already delivered
+		// Too old, because up until r.lastDeliveredSequenceNumber, we already delivered. As in libsrt, it's
+		// counted as belated, not as dropped.
 		r.statistics.PktBelated++
 		r.statistics.ByteBelated += pktLen
-
-		r.statistics.PktDrop++
-		r.statistics.ByteDrop += pktLen
 
 		return
 	}
 
 	if pkt.Header().PacketSequenceNumber.Lte(r.lastACKSequenceNumber) {
 		// Already acknowledged, ignoring. E.g. a retransmission of a packet that arrived meanwhile
-		// out of order. As in libsrt, it is counted as belated.
+		// out of order. As in libsrt, it is counted as belated, not as dropped.
 		r.statistics.PktBelated++
 		r.statistics.ByteBelated += pktLen
-
-		r.statistics.PktDrop++
-		r.statistics.ByteDrop += pktLen
 
 		return
 	}
@@ -358,9 +353,10 @@ func (r *receiver) push(pkt packet.Packet, dropped bool) {
 			p := e.Value.(packet.Packet)
 
 			if p.Header().PacketSequenceNumber == pkt.Header().PacketSequenceNumber {
-				// Already received (has been sent more than once), ignoring
-				r.statistics.PktDrop++
-				r.statistics.ByteDrop += pktLen
+				// Already received (has been sent more than once), ignoring. As in libsrt, it isn't counted as
+				// dropped, it has been delivered or will be.
+				r.statistics.PktDuplicate++
+				r.statistics.ByteDuplicate += pktLen
 
 				r.unlose(pkt)
 				return
@@ -417,6 +413,16 @@ func (r *receiver) push(pkt packet.Packet, dropped bool) {
 	r.packetList.PushBack(pkt)
 
 	r.inserted(true)
+}
+
+// skipped counts packets that are skipped at the delivery, because they didn't arrive in time, or because the sender
+// dropped them (DROPREQ). They are lost, and as in libsrt they are counted as dropped, with the bytes estimated from
+// the average payload size. The caller must hold the lock.
+func (r *receiver) skipped(n uint64) {
+	r.statistics.PktLost += n
+
+	r.statistics.PktDrop += n
+	r.statistics.ByteDrop += n * uint64(r.avgPayloadSize)
 }
 
 // markDropped marks a packet in the queue as dropped. As libsrt, it is counted as dropped right away.
@@ -569,7 +575,7 @@ func (r *receiver) Tick(now uint64) {
 
 			distance := lastDeliveredSequenceNumber.Distance(p.Header().PacketSequenceNumber)
 			if distance > 1 {
-				r.statistics.PktLost += uint64(distance - 1)
+				r.skipped(uint64(distance - 1))
 			}
 
 			lastDeliveredSequenceNumber = p.Header().PacketSequenceNumber
@@ -579,7 +585,7 @@ func (r *receiver) Tick(now uint64) {
 
 		distance := lastDeliveredSequenceNumber.Distance(r.lastDeliveredSequenceNumber)
 		if distance > 1 {
-			r.statistics.PktLost += uint64(distance - 1)
+			r.skipped(uint64(distance - 1))
 		}
 	}
 	r.lock.Unlock()

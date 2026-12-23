@@ -155,10 +155,18 @@ type ReceiveStats struct {
 	PktLate  uint64
 	ByteLate uint64
 
-	// The total number of dropped DATA packets and, as a result, not delivered to the upstream application. This includes packets
-	// that arrived too late, already received, already ACKed, or that didn't fit into the receive buffer.
+	// The total number of DATA packets that haven't been delivered to the upstream application, as in libsrt: packets that
+	// have been skipped because they didn't arrive in time or the sender dropped them (also counted in PktLost), packets
+	// that couldn't be decrypted, and packets that didn't fit into the receive buffer (PktBufferFull). Packets that
+	// arrived too late (PktBelated) or more than once (PktDuplicate) are not included. The bytes of skipped packets are
+	// estimated from the average payload size.
 	PktDrop  uint64
 	ByteDrop uint64
+
+	// The total number of DATA packets that arrived while they already were in the receive buffer, e.g. because they
+	// have been retransmitted unnecessarily.
+	PktDuplicate  uint64
+	ByteDuplicate uint64
 
 	// The total number of DATA packets that have been dropped because they didn't fit into the receive buffer. They are included in PktDrop.
 	PktBufferFull uint64
