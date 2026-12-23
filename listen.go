@@ -130,7 +130,8 @@ type listener struct {
 
 	start time.Time
 
-	rcvQueue chan packet.Packet
+	rcvQueue     chan packet.Packet
+	rcvQueueFull queueFullLog
 
 	sndMutex sync.Mutex
 	sndData  bytes.Buffer
@@ -294,7 +295,7 @@ func Listen(network, address string, config Config) (Listener, error) {
 			select {
 			case ln.rcvQueue <- p:
 			default:
-				ln.log("listen", func() string { return "receive queue is full" })
+				ln.receiveQueueFull(p)
 			}
 		}
 	}()
@@ -500,6 +501,22 @@ func (ln *listener) send(p packet.Packet) {
 	if p.Header().IsControlPacket {
 		// Control packets can be decommissioned because they will not be sent again (data packets might be retransferred)
 		p.Decommission()
+	}
+}
+
+// receiveQueueFull drops a packet because the receive queue is full. It's counted on its connection, if there is
+// one, and logged at most every queueFullLogInterval.
+func (ln *listener) receiveQueueFull(p packet.Packet) {
+	ln.lock.RLock()
+	if conn := ln.conns[p.Header().DestinationSocketId]; conn != nil {
+		conn.pktRecvQueueFull.Add(1)
+	}
+	ln.lock.RUnlock()
+
+	p.Decommission()
+
+	if message := ln.rcvQueueFull.drop(time.Now(), fmt.Sprintf("receive queue is full (%d packets)", cap(ln.rcvQueue))); len(message) != 0 {
+		ln.log("listen", func() string { return message })
 	}
 }
 

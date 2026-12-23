@@ -508,6 +508,8 @@ sysctl -w net.core.rmem_max=12288000
 
 All connections of a listener share its socket. The size of the socket's buffers is therefore taken from the config of the listener (`Listen`), not from the config of a single connection (`ConnRequest.Accept`).
 
+After the socket, packets pass through queues in gosrt until a connection handles them: the receive queue of the listener or dialer (2048 packets), and the network queue of each connection (1024 packets). If the application doesn't keep up with receiving, e.g. because the handling of the packets is held up, a full queue drops packets as well. They are counted per connection in `Accumulated.PktRecvQueueFull` of the statistics, and logged on the topics `listen`, `dial`, and `connection:error`, the first one right away and later ones at most every 10 seconds. Packets the kernel drops only show in its statistics (`netstat -su`).
+
 ## Logging
 
 This SRT module has a built-in logging facility for debugging purposes. Check the `Logger` interface and the `NewLogger(topics []string)` function. Because logging everything would be too much output if you wonly want to debug something specific, you have the possibility to limit the logging to specific areas like everything regarding a connection or only the handshake. That's why there are various topics.

@@ -54,7 +54,8 @@ type dialer struct {
 
 	start time.Time
 
-	rcvQueue chan packet.Packet // for packets that come from the wire
+	rcvQueue     chan packet.Packet // for packets that come from the wire
+	rcvQueueFull queueFullLog
 
 	sndMutex sync.Mutex
 	sndData  bytes.Buffer // for packets that go to the wire
@@ -210,7 +211,7 @@ func DialWithContext(ctx context.Context, network, address string, config Config
 			select {
 			case dl.rcvQueue <- p:
 			default:
-				dl.log("dial", func() string { return "receive queue is full" })
+				dl.receiveQueueFull(p)
 			}
 		}
 	}()
@@ -959,6 +960,22 @@ func (dl *dialer) Stats(s *Statistics) {
 	}
 
 	dl.conn.Stats(s)
+}
+
+// receiveQueueFull drops a packet because the receive queue is full. It's counted on the connection, once it's
+// established, and logged at most every queueFullLogInterval.
+func (dl *dialer) receiveQueueFull(p packet.Packet) {
+	dl.connLock.RLock()
+	if dl.conn != nil {
+		dl.conn.pktRecvQueueFull.Add(1)
+	}
+	dl.connLock.RUnlock()
+
+	p.Decommission()
+
+	if message := dl.rcvQueueFull.drop(time.Now(), fmt.Sprintf("receive queue is full (%d packets)", cap(dl.rcvQueue))); len(message) != 0 {
+		dl.log("dial", func() string { return message })
+	}
 }
 
 func (dl *dialer) log(topic string, message func() string) {

@@ -10,6 +10,7 @@ Upgrade note: the receive buffer is now bounded, by default to 8192 packets as i
 
 ### Added
 
+- `PktRecvQueueFull` in the statistics counts the packets of a connection that have been dropped on their way from the UDP socket to the connection, because one of gosrt's queues was full (the receive queue of the listener or dialer, or the network queue of the connection).
 - `UDPReceiveBufferSize` and `UDPSendBufferSize` (`udp_rcvbuf` and `udp_sndbuf` in an SRT URL) set the sizes of the UDP socket's buffers, as libsrt's `SRTO_UDP_RCVBUF` and `SRTO_UDP_SNDBUF`. The sizes that have been set are logged on the topics `listen` and `dial`.
 - `PktRecvDuplicate` and `ByteRecvDuplicate` in the statistics count the packets that arrived while they already were in the receive buffer, e.g. because they have been retransmitted unnecessarily.
 - `ConnRequest.SetReceiverLatency` and `ConnRequest.SetPeerLatency` let a listener set the latency of a single connection request before `Accept`, instead of the `ReceiverLatency` and `PeerLatency` of its config. As with the config, the larger of it and the latency the caller advertises is used. The values are limited to 0 to 65,535 ms, the range of the handshake. Own implementations of the `ConnRequest` interface need the new methods (breaking change) (#181).
@@ -19,6 +20,7 @@ Upgrade note: the receive buffer is now bounded, by default to 8192 packets as i
 
 ### Changed
 
+- Packets that are dropped because a queue is full are logged at most every 10 s, with the number of packets dropped since the last message, instead of once per packet.
 - `PktRecvDrop` and `ByteRecvDrop` count the packets that haven't been delivered to the application, as in libsrt: packets that have been skipped because they didn't arrive in time or the sender dropped them (before, they were only counted in `PktRecvLost`), packets that couldn't be decrypted, and packets that didn't fit into the receive buffer. Belated packets (`PktRecvBelated`) and duplicates (`PktRecvDuplicate`) aren't counted anymore, so `PktRecvDrop` doesn't read like a loss when there is none. Monitoring that relies on the old meaning has to be adjusted (#150).
 - The receive buffer is bounded, as in libsrt (#193). `ReceiverBufferSize` sets its size in bytes, converted into packets of the configured MSS minus 28 bytes, at least 32 packets and at most `FC`. By default, it holds 8192 packets. A packet that doesn't fit is dropped. If a packet is too far ahead to fit into the empty receive buffer, the connection is closed ("sequence discrepancy").
 - A dialer checks the key material in the conclusion response (HSv5), as libsrt does. With `EnforcedEncryption` (the default), the dial fails with an error that wraps `ErrKeyMaterial` if the passphrase settings of the peers don't match: the peer has no or a different passphrase, doesn't encrypt, or responds with a different key. Without `EnforcedEncryption`, the connection is established anyway, and packets that can't be decrypted are dropped (#184).

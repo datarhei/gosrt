@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/datarhei/gosrt/circular"
@@ -263,6 +264,12 @@ type srtConn struct {
 	// Congestion control
 	recv congestion.Receiver
 	snd  congestion.Sender
+
+	// Packets that have been dropped because a queue was full on their way from the socket to the
+	// connection: the listener's or dialer's receive queue, or the network queue. Atomic, because
+	// they are counted by the listener's or dialer's reader, too.
+	pktRecvQueueFull atomic.Uint64
+	networkQueueFull queueFullLog
 
 	// The size of the receive buffer in packets, and the logging of packets that don't fit into it
 	recvBufferPackets uint32
@@ -706,9 +713,16 @@ func (c *srtConn) push(p packet.Packet) {
 	// Non-blocking write to the network queue
 	select {
 	case <-c.ctx.Done():
+		p.Decommission()
 	case c.networkQueue <- p:
 	default:
-		c.log("connection:error", func() string { return "network queue is full" })
+		// Blocking would hold up the listener's other connections
+		c.pktRecvQueueFull.Add(1)
+		p.Decommission()
+
+		if message := c.networkQueueFull.drop(c.start.Add(time.Duration(c.getTimestamp())*time.Microsecond), fmt.Sprintf("network queue is full (%d packets)", cap(c.networkQueue))); len(message) != 0 {
+			c.log("connection:error", func() string { return message })
+		}
 	}
 }
 

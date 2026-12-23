@@ -46,6 +46,7 @@ type StatisticsAccumulated struct {
 
 	PktRecvBufferFull uint64 // The total number of DATA packets dropped by the SRT receiver because they didn't fit into the receive buffer (ReceiverBufferSize). They are included in PktRecvDrop.
 	PktRecvDuplicate  uint64 // The total number of DATA packets that arrived while they already were in the receive buffer, e.g. because they have been retransmitted unnecessarily
+	PktRecvQueueFull  uint64 // The total number of packets (DATA and control) that have been dropped on their way from the UDP socket to the connection, because one of gosrt's queues was full: the application doesn't keep up with receiving. They are not included in PktRecv, and lost DATA packets are retransmitted
 
 	ByteSent          uint64 // Same as pktSent, but expressed in bytes, including payload and all the headers (IP, TCP, SRT)
 	ByteRecv          uint64 // Same as pktRecv, but expressed in bytes, including payload and all the headers (IP, TCP, SRT)
@@ -92,6 +93,7 @@ type StatisticsInterval struct {
 	PktRecvUndecrypt   uint64 // Number of packets that failed to be decrypted at the receiver side
 	PktRecvBufferFull  uint64 // Number of DATA packets dropped by the SRT receiver because they didn't fit into the receive buffer (ReceiverBufferSize). They are included in PktRecvDrop.
 	PktRecvDuplicate   uint64 // Number of DATA packets that arrived while they already were in the receive buffer
+	PktRecvQueueFull   uint64 // Number of packets that have been dropped because one of gosrt's queues was full, see StatisticsAccumulated.PktRecvQueueFull
 
 	ByteSent          uint64 // Same as pktSent, but expressed in bytes, including payload and all the headers (IP, TCP, SRT)
 	ByteRecv          uint64 // Same as pktRecv, but expressed in bytes, including payload and all the headers (IP, TCP, SRT)
@@ -177,6 +179,7 @@ func (c *srtConn) Stats(s *Statistics) {
 		PktRecvUndecrypt:  c.statistics.pktRecvUndecrypt,
 		PktRecvBufferFull: recv.PktBufferFull,
 		PktRecvDuplicate:  recv.PktDuplicate,
+		PktRecvQueueFull:  c.pktRecvQueueFull.Load(),
 		ByteSent:          send.Byte + (send.Pkt * c.statistics.headerSize),
 		ByteRecv:          recv.Byte + (recv.Pkt * c.statistics.headerSize),
 		ByteSentUnique:    send.ByteUnique + (send.PktUnique * c.statistics.headerSize),
@@ -219,6 +222,7 @@ func (c *srtConn) Stats(s *Statistics) {
 		PktRecvUndecrypt:   s.Accumulated.PktRecvUndecrypt - previous.PktRecvUndecrypt,
 		PktRecvBufferFull:  s.Accumulated.PktRecvBufferFull - previous.PktRecvBufferFull,
 		PktRecvDuplicate:   s.Accumulated.PktRecvDuplicate - previous.PktRecvDuplicate,
+		PktRecvQueueFull:   s.Accumulated.PktRecvQueueFull - previous.PktRecvQueueFull,
 		ByteSent:           s.Accumulated.ByteSent - previous.ByteSent,
 		ByteRecv:           s.Accumulated.ByteRecv - previous.ByteRecv,
 		ByteSentUnique:     s.Accumulated.ByteSentUnique - previous.ByteSentUnique,

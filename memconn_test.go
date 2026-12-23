@@ -87,6 +87,11 @@ func newMemPairWith(t *testing.T, clientCfg, serverCfg Config) (*srtConn, *srtCo
 	toClient := uint64(max(serverCfg.PeerLatency, clientCfg.ReceiverLatency).Microseconds())
 
 	newConn := func(cfg Config, local, remote net.Addr, socketId, peerSocketId uint32, recvLatency, sendLatency uint64, peerFlowWindow uint32, onSend func(packet.Packet)) *srtConn {
+		logger := cfg.Logger
+		if logger == nil {
+			logger = NewLogger(nil)
+		}
+
 		return newSRTConn(srtConnConfig{
 			version:                     5,
 			localAddr:                   local,
@@ -100,7 +105,7 @@ func newMemPairWith(t *testing.T, clientCfg, serverCfg Config) (*srtConn, *srtCo
 			peerFlowWindow:              peerFlowWindow,
 			initialPacketSequenceNumber: isn,
 			onSend:                      onSend,
-			logger:                      NewLogger(nil),
+			logger:                      logger,
 		})
 	}
 
