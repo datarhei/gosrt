@@ -28,6 +28,7 @@ Upgrade note: the receive buffer is now bounded, by default to 8192 packets as i
 - `PktFlowWindow` in the statistics is the flow window the peer grants instead of `FC`, and `PktFlightSize` is the number of packets that have been sent but not acknowledged yet, instead of the number of packets that haven't been sent yet.
 - `SendBufferSize` (`sndbuf`) has no effect, which is documented now. It's accepted for compatibility with libsrt, the sender's buffer is bounded by time.
 - Drop requests (DROPREQ) only take the part of their range into account that is within the receive buffer, as in libsrt. Before, a request that reached more than `FC` packets past the ACK point was ignored completely.
+- A listener rejects a caller that is a member of a group (connection bonding) with `REJ_GROUP`, as a libsrt built with bonding does without `SRTO_GROUPCONNECT`. Before, the request was passed to the application and could be accepted, but the caller dropped the connection right after the response (#200).
 
 ### Removed
 
