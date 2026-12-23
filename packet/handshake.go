@@ -33,6 +33,7 @@ type CIFHandshake struct {
 	HasSID           bool
 	HasCongestionCtl bool
 	HasFilter        bool
+	HasGroup         bool // The peer is a member of a group (connection bonding). Only detected, not marshaled.
 
 	// 3.2.1.1.  Handshake Extension Message
 	SRTHS *CIFHandshakeExtension
@@ -255,6 +256,8 @@ func (c *CIFHandshake) Unmarshal(data []byte) error {
 			if len(pivot) < extensionLength {
 				return fmt.Errorf("invalid extension length of %d bytes (%s)", extensionLength, extensionType.String())
 			}
+
+			c.HasGroup = true
 		} else {
 			// Skip unknown extensions
 			if len(pivot) < extensionLength {
