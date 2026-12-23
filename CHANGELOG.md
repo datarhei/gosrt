@@ -10,6 +10,7 @@ Upgrade note: the receive buffer is now bounded, by default to 8192 packets as i
 
 ### Added
 
+- `WriteAlignment` in the config lets `Write` send only multiples of it, e.g. 188 for MPEG-TS, and keep a shorter rest until the next `Write`, such that each packet carries whole MPEG-TS packets. Some receivers, e.g. SRS, reject other packets (#98).
 - `PktRecvQueueFull` in the statistics counts the packets of a connection that have been dropped on their way from the UDP socket to the connection, because one of gosrt's queues was full (the receive queue of the listener or dialer, or the network queue of the connection).
 - `UDPReceiveBufferSize` and `UDPSendBufferSize` (`udp_rcvbuf` and `udp_sndbuf` in an SRT URL) set the sizes of the UDP socket's buffers, as libsrt's `SRTO_UDP_RCVBUF` and `SRTO_UDP_SNDBUF`. The sizes that have been set are logged on the topics `listen` and `dial`.
 - `PktRecvDuplicate` and `ByteRecvDuplicate` in the statistics count the packets that arrived while they already were in the receive buffer, e.g. because they have been retransmitted unnecessarily.
@@ -38,6 +39,8 @@ Upgrade note: the receive buffer is now bounded, by default to 8192 packets as i
 
 ### Fixed
 
+- `Write` can be called concurrently, as for a `net.Conn`. Before, concurrent calls raced on the write buffer.
+- After `Write` failed because the write queue was full, the data that hadn't been queued yet was sent with the next `Write`. It's discarded now.
 - The contributed client waits at the end of its input until the SRT target has received and delivered all data, at most 5 seconds, instead of closing the connection right away, which discarded the data of about the last latency. The end of the input isn't reported as an error anymore.
 - The contributed client sends data from `stdin` in whole blocks of 188-byte MPEG-TS packets, one per SRT packet. Before, it passed on whatever it read, which led to SRT packets that, e.g., SRS rejects (#98).
 - The receive buffer of the UDP socket is enlarged to the size of the receive buffer, as in libsrt (12,288,000 bytes by default, the OS may cap it). With the OS default (e.g. 208 KiB on Linux), the kernel dropped packets when the receiver was busy, which showed up as losses and retransmissions (#91). The send buffer keeps the OS default.

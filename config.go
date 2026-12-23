@@ -201,6 +201,13 @@ type Config struct {
 	// SRTO_UDP_SNDBUF
 	UDPSendBufferSize uint32
 
+	// Alignment of the data that Write sends. Bytes. If 0, Write splits the data into packets of the payload size
+	// and sends the rest in a shorter packet. Otherwise, Write only sends multiples of it, and keeps a rest that is
+	// shorter until the next Write, e.g. 188 for MPEG-TS, such that each packet carries whole MPEG-TS packets. A
+	// rest that is left when the connection is closed is discarded. It must not be larger than PayloadSize. It
+	// doesn't apply to WritePacket. Not an SRT option, libsrt sends each write in a single packet.
+	WriteAlignment uint32
+
 	// An implementation of the Logger interface
 	Logger Logger
 
@@ -253,6 +260,7 @@ var defaultConfig Config = Config{
 	TSBPDMode:             true,
 	UDPReceiveBufferSize:  0,
 	UDPSendBufferSize:     0,
+	WriteAlignment:        0,
 	AllowPeerIpChange:     false,
 }
 
@@ -826,6 +834,10 @@ func (c *Config) Validate() error {
 
 	if c.UDPSendBufferSize != 0 && c.UDPSendBufferSize < c.MSS {
 		return fmt.Errorf("config: UDPSendBufferSize must be at least MSS (%d bytes)", c.MSS)
+	}
+
+	if c.WriteAlignment > c.PayloadSize {
+		return fmt.Errorf("config: WriteAlignment must not be larger than PayloadSize (%d bytes)", c.PayloadSize)
 	}
 
 	return nil

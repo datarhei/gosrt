@@ -448,6 +448,22 @@ conn, err := req.Accept()
 
 A connection whose packets can't be decrypted drops them and counts them in `PktRecvUndecrypt` in the statistics, as libsrt does. The same applies to unencrypted packets on an encrypted connection, and to encrypted packets on a connection without a key.
 
+## Writing data
+
+`Conn.Write` treats the data as a stream: it splits it into packets of the payload size (`PayloadSize`, 1456 bytes by default) and sends the rest in a shorter packet. This is different from libsrt, which sends each write in a single packet and rejects a write that doesn't fit into one. `Write` may be called concurrently, each call is sent as a whole.
+
+Many receivers expect MPEG-TS in SRT packets that carry whole MPEG-TS packets of 188 bytes, and some, e.g. SRS, reject other packets. With the default payload size, a write of more than 1456 bytes is split into packets that aren't a multiple of 188 bytes, even if the data is. There are two ways to avoid that:
+
+- Write blocks of whole MPEG-TS packets that fit into one SRT packet, e.g. 1316 bytes (7 MPEG-TS packets), as libsrt applications like ffmpeg do.
+- Set **`WriteAlignment`** to 188. `Write` then only sends multiples of 188 bytes, 1316 bytes per packet with the default payload size, and keeps a rest that is shorter until the next `Write`. A rest that is left when the connection is closed is discarded.
+
+```go
+config := srt.DefaultConfig()
+config.WriteAlignment = 188 // MPEG-TS
+```
+
+`WriteAlignment` must not be larger than `PayloadSize`. It's not an SRT option and can't be set in an SRT URL. `WritePacket` sends packets as they are.
+
 ## Receive buffer and flow control
 
 Received packets wait in the receive buffer until they are due for delivery (the latency), and while lost packets are recovered. As in libsrt, the receive buffer is bounded:

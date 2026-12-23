@@ -243,9 +243,11 @@ type srtConn struct {
 	networkQueue chan packet.Packet
 
 	// Queue for packets that are written with writePacket() and will be send to the network
-	writeQueue  chan packet.Packet
-	writeBuffer bytes.Buffer
-	writeData   []byte
+	writeQueue     chan packet.Packet
+	writeLock      sync.Mutex // Write may be called concurrently, as for a net.Conn
+	writeBuffer    bytes.Buffer
+	writeData      []byte
+	writeAlignment int // Config.WriteAlignment, or 0 if the payload is too small for it
 
 	// Queue for packets that will be read locally with ReadPacket()
 	readQueue  chan packet.Packet
@@ -385,14 +387,28 @@ func newSRTConn(config srtConnConfig) *srtConn {
 	}
 
 	c.writeQueue = make(chan packet.Packet, 1024)
+
+	// For v5 we use the max. payload size: https://github.com/Haivision/srt/issues/876
+	writeSize := int(payloadSize)
 	if c.version == 4 {
 		// libsrt-1.2.3 receiver doesn't like it when the payload is larger than 7*188 bytes.
 		// Here we just take a multiple of a mpegts chunk size.
-		c.writeData = make([]byte, payloadSize/188*188)
-	} else {
-		// For v5 we use the max. payload size: https://github.com/Haivision/srt/issues/876
-		c.writeData = make([]byte, payloadSize)
+		writeSize = writeSize / 188 * 188
 	}
+
+	if alignment := int(c.config.WriteAlignment); alignment > 0 {
+		if aligned := writeSize / alignment * alignment; aligned > 0 {
+			writeSize = aligned
+			c.writeAlignment = alignment
+		} else {
+			// The payload has been reduced below the alignment, e.g. by the peer's MSS
+			c.log("connection:error", func() string {
+				return fmt.Sprintf("the payload size (%d bytes) is smaller than WriteAlignment (%d bytes), Write doesn't align", writeSize, alignment)
+			})
+		}
+	}
+
+	c.writeData = make([]byte, writeSize)
 
 	c.readQueue = make(chan packet.Packet, 1024)
 	c.readDeadlineCh = make(chan struct{})
@@ -659,6 +675,9 @@ func (c *srtConn) WritePacket(p packet.Packet) error {
 }
 
 func (c *srtConn) Write(b []byte) (int, error) {
+	c.writeLock.Lock()
+	defer c.writeLock.Unlock()
+
 	if c.writeDeadlineExpired() {
 		return 0, os.ErrDeadlineExceeded
 	}
@@ -673,10 +692,21 @@ func (c *srtConn) Write(b []byte) (int, error) {
 
 	for {
 		if c.ctx.Err() != nil {
+			// What hasn't been queued yet is discarded, it mustn't be sent with a later Write
+			c.writeBuffer.Reset()
 			return 0, io.EOF
 		}
 
-		n, err := c.writeBuffer.Read(c.writeData)
+		size := len(c.writeData)
+		if c.writeAlignment > 0 {
+			// Only whole multiples of the alignment are sent, the rest is kept for the next Write
+			size = min(size, c.writeBuffer.Len()/c.writeAlignment*c.writeAlignment)
+			if size == 0 {
+				break
+			}
+		}
+
+		n, err := c.writeBuffer.Read(c.writeData[:size])
 		if err != nil {
 			return 0, err
 		}
@@ -692,9 +722,13 @@ func (c *srtConn) Write(b []byte) (int, error) {
 		// Non-blocking write to the write queue
 		select {
 		case <-c.ctx.Done():
+			p.Decommission()
+			c.writeBuffer.Reset()
 			return 0, io.EOF
 		case c.writeQueue <- p:
 		default:
+			p.Decommission()
+			c.writeBuffer.Reset()
 			return 0, io.EOF
 		}
 
@@ -702,8 +736,6 @@ func (c *srtConn) Write(b []byte) (int, error) {
 			break
 		}
 	}
-
-	c.writeBuffer.Reset()
 
 	return len(b), nil
 }
@@ -1988,6 +2020,14 @@ func (c *srtConn) close(reason error) {
 
 		c.snd.Flush()
 		c.recv.Flush()
+
+		// A rest that Write kept for alignment can't be sent anymore
+		c.writeLock.Lock()
+		if rest := c.writeBuffer.Len(); rest > 0 {
+			c.log("connection:close", func() string { return fmt.Sprintf("discarded %d bytes that Write kept for alignment", rest) })
+		}
+		c.writeBuffer.Reset()
+		c.writeLock.Unlock()
 
 		c.log("connection:close", func() string { return "shutdown" })
 
