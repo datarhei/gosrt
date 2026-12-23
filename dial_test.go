@@ -3,6 +3,7 @@ package srt
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -821,4 +822,65 @@ func TestDialIgnoresDuplicateInduction(t *testing.T) {
 
 	require.Equal(t, int32(1), conclusions.Load())
 	require.Never(t, func() bool { return conclusions.Load() > 1 }, 200*time.Millisecond, 10*time.Millisecond, "another conclusion request has been sent")
+}
+
+func TestDialChecksKeyMaterial(t *testing.T) {
+	// The listener echoes the conclusion request, so with a passphrase the response carries the key material of
+	// the request. Each tweak changes the key material of the response.
+	tests := map[string]struct {
+		tweak func(cif *packet.CIFHandshake)
+		err   string
+	}{
+		"echo": {func(cif *packet.CIFHandshake) {}, ""},
+		"no key material": {func(cif *packet.CIFHandshake) {
+			cif.HasKM, cif.SRTKM = false, nil
+		}, "the peer doesn't encrypt"},
+		"no passphrase": {func(cif *packet.CIFHandshake) {
+			cif.SRTKM = &packet.CIFKeyMaterialExtension{Error: packet.KM_NOSECRET}
+		}, "the peer has no passphrase"},
+		"different passphrase": {func(cif *packet.CIFHandshake) {
+			cif.SRTKM = &packet.CIFKeyMaterialExtension{Error: packet.KM_BADSECRET}
+		}, "the peer has a different passphrase"},
+		"different key": {func(cif *packet.CIFHandshake) {
+			cif.SRTKM.Wrap[0] ^= 0xff
+		}, "the peer responded with a different key"},
+	}
+
+	for name, tc := range tests {
+		for _, enforced := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, enforced %v", name, enforced), func(t *testing.T) {
+				ln, err := net.ListenPacket("udp", "127.0.0.1:6003")
+				require.NoError(t, err)
+				done := make(chan struct{})
+				go func() {
+					answerHandshake(t, ln, func(cif *packet.CIFHandshake) []*packet.CIFHandshake {
+						if cif.HandshakeType == packet.HSTYPE_CONCLUSION {
+							tc.tweak(cif)
+						}
+						return nil
+					})
+					close(done)
+				}()
+				defer func() {
+					ln.Close()
+					<-done
+				}()
+
+				config := DefaultConfig()
+				config.Passphrase = "foobarfoobar"
+				config.EnforcedEncryption = enforced
+
+				conn, err := Dial("srt", "127.0.0.1:6003", config)
+				if tc.err != "" && enforced {
+					require.ErrorIs(t, err, ErrKeyMaterial)
+					require.ErrorContains(t, err, tc.err)
+					return
+				}
+
+				// Without enforced encryption, the connection is established anyway
+				require.NoError(t, err)
+				conn.Close()
+			})
+		}
+	}
 }

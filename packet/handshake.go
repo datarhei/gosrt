@@ -182,17 +182,20 @@ func (c *CIFHandshake) Unmarshal(data []byte) error {
 				return fmt.Errorf("CIFKeyMaterialExtension: %w", err)
 			}
 
-			if c.EncryptionField == 0 {
-				// using default cipher family and key size (AES-128)
-				c.EncryptionField = 2
-			}
+			// An error response (KM_NOSECRET, KM_BADSECRET) has no key
+			if c.SRTKM.Error == 0 {
+				if c.EncryptionField == 0 {
+					// using default cipher family and key size (AES-128)
+					c.EncryptionField = 2
+				}
 
-			if c.EncryptionField == 2 && c.SRTKM.KLen != 16 {
-				return fmt.Errorf("invalid key length for AES-128 (%d bit)", c.SRTKM.KLen*8)
-			} else if c.EncryptionField == 3 && c.SRTKM.KLen != 24 {
-				return fmt.Errorf("invalid key length for AES-192 (%d bit)", c.SRTKM.KLen*8)
-			} else if c.EncryptionField == 4 && c.SRTKM.KLen != 32 {
-				return fmt.Errorf("invalid key length for AES-256 (%d bit)", c.SRTKM.KLen*8)
+				if c.EncryptionField == 2 && c.SRTKM.KLen != 16 {
+					return fmt.Errorf("invalid key length for AES-128 (%d bit)", c.SRTKM.KLen*8)
+				} else if c.EncryptionField == 3 && c.SRTKM.KLen != 24 {
+					return fmt.Errorf("invalid key length for AES-192 (%d bit)", c.SRTKM.KLen*8)
+				} else if c.EncryptionField == 4 && c.SRTKM.KLen != 32 {
+					return fmt.Errorf("invalid key length for AES-256 (%d bit)", c.SRTKM.KLen*8)
+				}
 			}
 		} else if extensionType == EXTTYPE_SID {
 			// 3.2.1.3.  Stream ID Extension Message
@@ -716,6 +719,16 @@ func (c *CIFKeyMaterialExtension) Unmarshal(data []byte) error {
 func (c *CIFKeyMaterialExtension) Marshal(w io.Writer) error {
 	if w == nil {
 		return fmt.Errorf("invalid writer")
+	}
+
+	if c.Error != 0 {
+		// An error response, see Unmarshal
+		var buffer [4]byte
+		binary.LittleEndian.PutUint32(buffer[0:], c.Error)
+
+		_, err := w.Write(buffer[:])
+
+		return err
 	}
 
 	var buffer [128]byte

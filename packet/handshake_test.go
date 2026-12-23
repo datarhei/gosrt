@@ -325,3 +325,28 @@ func TestKMString(t *testing.T) {
 
 	require.Greater(t, len(cif.String()), 0)
 }
+
+func TestHandshakeKMErrorResponse(t *testing.T) {
+	// A KM error response has no key. It must be parsed, such that the caller learns why the key exchange failed.
+	for _, kmError := range []uint32{KM_NOSECRET, KM_BADSECRET} {
+		cif := &CIFHandshake{
+			Version:                     5,
+			InitialPacketSequenceNumber: circular.New(0, MAX_SEQUENCENUMBER),
+			MaxTransmissionUnitSize:     1500,
+			MaxFlowWindowSize:           8192,
+			HandshakeType:               HSTYPE_CONCLUSION,
+			HasHS:                       true,
+			SRTHS:                       &CIFHandshakeExtension{SRTVersion: 0x010401},
+			HasKM:                       true,
+			SRTKM:                       &CIFKeyMaterialExtension{Error: kmError},
+		}
+
+		var data bytes.Buffer
+		require.NoError(t, cif.Marshal(&data))
+
+		parsed := &CIFHandshake{}
+		require.NoError(t, parsed.Unmarshal(data.Bytes()))
+		require.True(t, parsed.HasKM)
+		require.Equal(t, kmError, parsed.SRTKM.Error)
+	}
+}

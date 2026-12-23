@@ -49,6 +49,9 @@ type dialer struct {
 	// The handshake has a result, see handshakeResult. Only used by the reader.
 	handshakeDone bool
 
+	// The key material of the conclusion request (HSv5), see checkKeyMaterial. Only used by the reader.
+	kmRequest *packet.CIFKeyMaterialExtension
+
 	start time.Time
 
 	rcvQueue chan packet.Packet // for packets that come from the wire
@@ -336,6 +339,40 @@ func (dl *dialer) send(p packet.Packet) {
 	}
 }
 
+// checkKeyMaterial checks the key material in the HSv5 conclusion response against the request. It returns an error
+// that wraps ErrKeyMaterial if the passphrase settings of the peers don't match. The peer doesn't use its own key,
+// because the dialer doesn't declare the capability for it (SRT_OPT_SECDIST in libsrt), so it echoes the request.
+func (dl *dialer) checkKeyMaterial(cif *packet.CIFHandshake) error {
+	if dl.crypto == nil {
+		if cif.HasKM && cif.SRTKM != nil && cif.SRTKM.Error == 0 {
+			return fmt.Errorf("%w: the peer encrypts, but no passphrase is set", ErrKeyMaterial)
+		}
+
+		return nil
+	}
+
+	if !cif.HasKM || cif.SRTKM == nil {
+		return fmt.Errorf("%w: the peer doesn't encrypt", ErrKeyMaterial)
+	}
+
+	switch cif.SRTKM.Error {
+	case 0:
+	case packet.KM_NOSECRET:
+		return fmt.Errorf("%w: the peer has no passphrase", ErrKeyMaterial)
+	case packet.KM_BADSECRET:
+		return fmt.Errorf("%w: the peer has a different passphrase", ErrKeyMaterial)
+	default:
+		return fmt.Errorf("%w: the peer reported error %d", ErrKeyMaterial, cif.SRTKM.Error)
+	}
+
+	req := dl.kmRequest
+	if req == nil || cif.SRTKM.KeyBasedEncryption != req.KeyBasedEncryption || !bytes.Equal(cif.SRTKM.Salt, req.Salt) || !bytes.Equal(cif.SRTKM.Wrap, req.Wrap) {
+		return fmt.Errorf("%w: the peer responded with a different key", ErrKeyMaterial)
+	}
+
+	return nil
+}
+
 // handshakeResult reports the result of the handshake to DialWithContext. There is only one result: any handshake
 // packet that arrives afterwards is ignored. Only called by the reader.
 func (dl *dialer) handshakeResult(response connResponse) {
@@ -476,6 +513,12 @@ func (dl *dialer) handleHandshake(p packet.Packet) {
 
 					return
 				}
+
+				// Keep a copy, the response has to echo it
+				km := *cif.SRTKM
+				km.Salt = bytes.Clone(cif.SRTKM.Salt)
+				km.Wrap = bytes.Clone(cif.SRTKM.Wrap)
+				dl.kmRequest = &km
 			}
 		} else {
 			cif.EncryptionField = 0
@@ -551,6 +594,23 @@ func (dl *dialer) handleHandshake(p packet.Packet) {
 				})
 
 				return
+			}
+
+			// Check the key material in the response. With EnforcedEncryption, as in libsrt, the dial fails if the
+			// passphrase settings of the peers don't match.
+			if err := dl.checkKeyMaterial(cif); err != nil {
+				if dl.config.EnforcedEncryption {
+					dl.sendShutdown(cif.SRTSocketId)
+
+					dl.handshakeResult(connResponse{
+						conn: nil,
+						err:  err,
+					})
+
+					return
+				}
+
+				dl.log("handshake:recv:error", func() string { return fmt.Sprintf("%s, continuing without enforced encryption", err) })
 			}
 
 			// Use the packet filter as negotiated by the listener

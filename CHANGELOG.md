@@ -17,6 +17,7 @@ Upgrade note: the receive buffer is now bounded, by default to 8192 packets as i
 ### Changed
 
 - The receive buffer is bounded, as in libsrt (#193). `ReceiverBufferSize` sets its size in bytes, converted into packets of the configured MSS minus 28 bytes, at least 32 packets and at most `FC`. By default, it holds 8192 packets. A packet that doesn't fit is dropped. If a packet is too far ahead to fit into the empty receive buffer, the connection is closed ("sequence discrepancy").
+- A dialer checks the key material in the conclusion response (HSv5), as libsrt does. With `EnforcedEncryption` (the default), the dial fails with an error that wraps `ErrKeyMaterial` if the passphrase settings of the peers don't match: the peer has no or a different passphrase, doesn't encrypt, or responds with a different key. Without `EnforcedEncryption`, the connection is established anyway, and packets that can't be decrypted are dropped (#184).
 - `Config.Validate` rejects an `FC` below 32, as libsrt does (breaking change) (#193).
 - Flow control works as in libsrt. The handshake announces the size of the receive buffer as the flow window, unless `FC` is smaller, and a listener announces its own window instead of repeating the caller's. Every full ACK reports the room that is left in the receive buffer. The sender only sends new packets while the receiver has room for them, and drops packets that it held back for too long.
 - `PktFlowWindow` in the statistics is the flow window the peer grants instead of `FC`, and `PktFlightSize` is the number of packets that have been sent but not acknowledged yet, instead of the number of packets that haven't been sent yet.
@@ -29,6 +30,7 @@ Upgrade note: the receive buffer is now bounded, by default to 8192 packets as i
 
 ### Fixed
 
+- A KM error response from the peer (no or a different passphrase) failed to parse, so the dial timed out instead of failing with a clear error (#184).
 - With a peer with a smaller MSS, the configured `PayloadSize` was replaced by the largest payload that fits into that MSS, e.g. 1316 bytes became 1356 bytes. As in libsrt, the configured payload size is kept, unless it doesn't fit into the negotiated MSS (#184).
 - A dialer processed a duplicate INDUCTION response again. It sent another conclusion request and, with a passphrase, created a new key, while the connection used the first one. A duplicate INDUCTION is now ignored (#185).
 - A dialer processed handshake responses that arrived after its handshake had a result. A repeated CONCLUSION created another connection and could block the dialer's reader. They are now ignored and logged on the topic `handshake:recv:error`.
