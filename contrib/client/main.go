@@ -104,6 +104,11 @@ func main() {
 		os.Exit(1)
 	}
 
+	if from == "-" {
+		// A stream returns arbitrary lengths, read it in whole blocks of MPEG-TS packets instead
+		r = newBlockReader(r, blockSize(to))
+	}
+
 	w, err := openWriter(to, logger)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: to: %v\n", err)

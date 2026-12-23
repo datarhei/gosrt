@@ -38,6 +38,7 @@ Upgrade note: the receive buffer is now bounded, by default to 8192 packets as i
 
 ### Fixed
 
+- The contributed client sends data from `stdin` in whole blocks of 188-byte MPEG-TS packets, one per SRT packet. Before, it passed on whatever it read, which led to SRT packets that, e.g., SRS rejects (#98).
 - The receive buffer of the UDP socket is enlarged to the size of the receive buffer, as in libsrt (12,288,000 bytes by default, the OS may cap it). With the OS default (e.g. 208 KiB on Linux), the kernel dropped packets when the receiver was busy, which showed up as losses and retransmissions (#91). The send buffer keeps the OS default.
 - `PktRecvAvgBelatedTime` was always 0. As in libsrt, it's the moving average of how late belated packets are, in milliseconds (#150).
 - A `Latency`, `ReceiverLatency` or `PeerLatency` larger than 65,535 ms wrapped around in the handshake, which carries them as 16 bits of milliseconds, e.g. 70 s became 4.464 s. `Config.Validate` rejects them now.
