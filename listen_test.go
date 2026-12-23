@@ -1108,3 +1108,107 @@ func TestListenMTUTooSmall(t *testing.T) {
 		})
 	}
 }
+
+// encryptedRequest listens with listenConfig, dials with dialConfig, and handles the request with the given
+// passphrase (none if empty). It returns the result of Dial and of ConnRequest.Accept.
+func encryptedRequest(t *testing.T, listenConfig, dialConfig Config, passphrase string) (Conn, error, Conn, error) {
+	ln, err := Listen("srt", "127.0.0.1:6003", listenConfig)
+	require.NoError(t, err)
+	t.Cleanup(ln.Close)
+
+	type result struct {
+		conn Conn
+		err  error
+	}
+	accepted := make(chan result, 1)
+	go func() {
+		req, err := ln.Accept2()
+		if err != nil {
+			accepted <- result{nil, err}
+			return
+		}
+		if len(passphrase) != 0 {
+			req.SetPassphrase(passphrase)
+		}
+		conn, err := req.Accept()
+		accepted <- result{conn, err}
+	}()
+
+	caller, callerErr := Dial("srt", "127.0.0.1:6003", dialConfig)
+	if caller != nil {
+		t.Cleanup(func() { caller.Close() })
+	}
+
+	select {
+	case r := <-accepted:
+		if r.conn != nil {
+			t.Cleanup(func() { r.conn.Close() })
+		}
+		return caller, callerErr, r.conn, r.err
+	case <-time.After(2 * time.Second):
+		require.FailNow(t, "the request hasn't been handled")
+		return nil, nil, nil, nil
+	}
+}
+
+func TestListenEnforcedEncryption(t *testing.T) {
+	encrypted := DefaultConfig()
+	encrypted.Passphrase = "foobarfoobar"
+
+	rejected := func(reason RejectionReason) string {
+		return "connection rejected: " + packet.HandshakeType(reason).String()
+	}
+
+	t.Run("no passphrase", func(t *testing.T) {
+		_, callerErr, _, acceptErr := encryptedRequest(t, DefaultConfig(), encrypted, "")
+		require.ErrorIs(t, acceptErr, ErrKeyMaterial)
+		require.EqualError(t, callerErr, rejected(REJ_UNSECURE))
+	})
+
+	t.Run("wrong passphrase", func(t *testing.T) {
+		_, callerErr, _, acceptErr := encryptedRequest(t, DefaultConfig(), encrypted, "barfoobarfoo")
+		require.ErrorIs(t, acceptErr, ErrKeyMaterial)
+		require.EqualError(t, callerErr, rejected(REJ_BADSECRET))
+	})
+
+	t.Run("right passphrase", func(t *testing.T) {
+		_, callerErr, _, acceptErr := encryptedRequest(t, DefaultConfig(), encrypted, "foobarfoobar")
+		require.NoError(t, acceptErr)
+		require.NoError(t, callerErr)
+	})
+
+	notEnforced := DefaultConfig()
+	notEnforced.EnforcedEncryption = false
+
+	t.Run("no passphrase, not enforced", func(t *testing.T) {
+		// The listener accepts the connection and tells the caller that it has no passphrase. A caller with
+		// enforced encryption fails.
+		_, callerErr, _, acceptErr := encryptedRequest(t, notEnforced, encrypted, "")
+		require.NoError(t, acceptErr)
+		require.ErrorIs(t, callerErr, ErrKeyMaterial)
+		require.ErrorContains(t, callerErr, "the peer has no passphrase")
+	})
+
+	t.Run("no passphrase, not enforced on both sides", func(t *testing.T) {
+		// The connection is established, but the listener has no key, so it drops the caller's packets
+		encryptedNotEnforced := encrypted
+		encryptedNotEnforced.EnforcedEncryption = false
+
+		caller, callerErr, server, acceptErr := encryptedRequest(t, notEnforced, encryptedNotEnforced, "")
+		require.NoError(t, acceptErr)
+		require.NoError(t, callerErr)
+
+		_, err := caller.Write([]byte("payload"))
+		require.NoError(t, err)
+
+		require.Eventually(t, func() bool {
+			s := &Statistics{}
+			server.Stats(s)
+			return s.Accumulated.PktRecvUndecrypt == 1
+		}, time.Second, 10*time.Millisecond)
+
+		require.NoError(t, server.SetReadDeadline(time.Now().Add(100*time.Millisecond)))
+		_, err = server.Read(make([]byte, 2048))
+		require.ErrorIs(t, err, os.ErrDeadlineExceeded)
+	})
+}

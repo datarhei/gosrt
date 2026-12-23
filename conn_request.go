@@ -68,6 +68,7 @@ type connRequest struct {
 	handshake       *packet.CIFHandshake
 	crypto          crypto.Crypto
 	passphrase      string
+	passphraseWrong bool // SetPassphrase has been called with a passphrase that doesn't decrypt the caller's key
 	rejectionReason RejectionReason
 
 	// The size of the receive buffer in packets. As in libsrt, it's derived from the configured MSS, before the
@@ -423,6 +424,7 @@ func (req *connRequest) SetPassphrase(passphrase string) error {
 		}
 
 		if err := req.crypto.UnmarshalKM(req.handshake.SRTKM, passphrase); err != nil {
+			req.passphraseWrong = true
 			return err
 		}
 	}
@@ -480,9 +482,26 @@ func (req *connRequest) generateSocketId() (uint32, error) {
 }
 
 func (req *connRequest) Accept() (Conn, error) {
+	// The caller encrypts, but there's no passphrase for its key, as libsrt: with EnforcedEncryption the request is
+	// rejected. Without it, the connection is established anyway. It has no key, so the caller's packets are
+	// dropped, and the response tells the caller why.
+	connCrypto := req.crypto
+	kmError := uint32(0)
+
 	if req.crypto != nil && len(req.passphrase) == 0 {
-		req.Reject(REJ_BADSECRET)
-		return nil, fmt.Errorf("passphrase is missing")
+		reason, err := REJ_UNSECURE, fmt.Errorf("%w: passphrase is missing", ErrKeyMaterial)
+		kmError = packet.KM_NOSECRET
+		if req.passphraseWrong {
+			reason, err = REJ_BADSECRET, fmt.Errorf("%w: passphrase is wrong", ErrKeyMaterial)
+			kmError = packet.KM_BADSECRET
+		}
+
+		if req.config.EnforcedEncryption {
+			req.Reject(reason)
+			return nil, err
+		}
+
+		connCrypto = nil
 	}
 
 	req.ln.lock.Lock()
@@ -530,7 +549,7 @@ func (req *connRequest) Accept() (Conn, error) {
 		peerFlowWindow:              req.handshake.MaxFlowWindowSize, // the caller's, the response gets ours below
 		recvBufferPackets:           req.recvBufferPackets,
 		initialPacketSequenceNumber: req.handshake.InitialPacketSequenceNumber,
-		crypto:                      req.crypto,
+		crypto:                      connCrypto,
 		keyBaseEncryption:           packet.EvenKeyEncrypted,
 		onSend:                      req.ln.send,
 		onShutdown:                  req.ln.handleShutdown,
@@ -541,6 +560,12 @@ func (req *connRequest) Accept() (Conn, error) {
 
 	req.handshake.SRTSocketId = req.socketId
 	req.handshake.SynCookie = 0
+
+	// Tell the caller that its key can't be used
+	if kmError != 0 {
+		req.handshake.HasKM = true
+		req.handshake.SRTKM = &packet.CIFKeyMaterialExtension{Error: kmError}
+	}
 
 	// Announce our own flow window, not the one of the caller
 	req.handshake.MaxFlowWindowSize = min(req.recvBufferPackets, req.config.FC)

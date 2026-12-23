@@ -1016,8 +1016,8 @@ func (c *srtConn) handleDataPacket(p packet.Packet) {
 
 	c.log("data:recv:dump", func() string { return p.Dump() })
 
-	// As libsrt, packets that can't be decrypted and unencrypted packets on an encrypted
-	// connection are dropped.
+	// As libsrt, packets that can't be decrypted, unencrypted packets on an encrypted connection,
+	// and encrypted packets on a connection without a key are dropped.
 	undecrypted := false
 
 	c.cryptoLock.Lock()
@@ -1029,6 +1029,9 @@ func (c *srtConn) handleDataPacket(p packet.Packet) {
 		} else {
 			undecrypted = true
 		}
+	} else if header.KeyBaseEncryptionFlag != 0 {
+		// An encrypted packet on a connection without a key, e.g. without enforced encryption
+		undecrypted = true
 	}
 	c.cryptoLock.Unlock()
 

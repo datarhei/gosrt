@@ -156,3 +156,24 @@ func TestUndecryptedPacketsOnly(t *testing.T) {
 	u.push(201, packet.EvenKeyEncrypted, "b")
 	require.Equal(t, uint64(0), u.stats().PktRecvLoss)
 }
+
+func TestEncryptedPacketWithoutKeyIsDropped(t *testing.T) {
+	// A connection without a key, e.g. without enforced encryption, drops encrypted packets instead of delivering
+	// them, as libsrt does
+	b := newBufferTestConn(t, DefaultConfig())
+
+	p := packet.NewPacket(b.addr)
+	p.Header().PacketSequenceNumber = circular.New(0, packet.MAX_SEQUENCENUMBER)
+	p.Header().MessageNumber = 1
+	p.Header().KeyBaseEncryptionFlag = packet.EvenKeyEncrypted
+	p.SetData([]byte("encrypted"))
+	b.c.handlePacket(p)
+
+	// An unencrypted packet is still delivered
+	b.push(1)
+
+	s := &Statistics{}
+	b.c.Stats(s)
+	require.Equal(t, uint64(1), s.Accumulated.PktRecvUndecrypt)
+	require.Equal(t, uint64(1), s.Instantaneous.PktRecvBuf)
+}
