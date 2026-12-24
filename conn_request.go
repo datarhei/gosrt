@@ -127,6 +127,18 @@ func (ln *listener) sendHandshakeResponse(addr net.Addr, localAddr net.Addr, sta
 	ln.send(p)
 }
 
+// rejectHandshake sends the handshake back to the caller as a rejection with the reason. The caller logs why, if
+// the reason is an error.
+func (ln *listener) rejectHandshake(p packet.Packet, cif *packet.CIFHandshake, reason RejectionReason) {
+	cif.HandshakeType = packet.HandshakeType(reason)
+	p.MarshalCIF(cif)
+
+	ln.log("handshake:send:dump", func() string { return p.Dump() })
+	ln.log("handshake:send:cif", func() string { return cif.String() })
+
+	ln.send(p)
+}
+
 func newConnRequest(ln *listener, p packet.Packet) *connRequest {
 	cif := &packet.CIFHandshake{}
 
@@ -174,24 +186,16 @@ func newConnRequest(ln *listener, p packet.Packet) *connRequest {
 	} else if cif.HandshakeType == packet.HSTYPE_CONCLUSION {
 		// Verify the SYN cookie
 		if !ln.syncookie.Verify(cif.SynCookie, p.Header().Addr.String()) {
-			cif.HandshakeType = packet.HandshakeType(REJ_ROGUE)
 			ln.log("handshake:recv:error", func() string { return "invalid SYN cookie" })
-			p.MarshalCIF(cif)
-			ln.log("handshake:send:dump", func() string { return p.Dump() })
-			ln.log("handshake:send:cif", func() string { return cif.String() })
-			ln.send(p)
+			ln.rejectHandshake(p, cif, REJ_ROGUE)
 
 			return nil
 		}
 
 		// Peer is advertising a too big MSS
 		if cif.MaxTransmissionUnitSize > MAX_MSS_SIZE {
-			cif.HandshakeType = packet.HandshakeType(REJ_ROGUE)
 			ln.log("handshake:recv:error", func() string { return fmt.Sprintf("MTU is too big (%d bytes)", cif.MaxTransmissionUnitSize) })
-			p.MarshalCIF(cif)
-			ln.log("handshake:send:dump", func() string { return p.Dump() })
-			ln.log("handshake:send:cif", func() string { return cif.String() })
-			ln.send(p)
+			ln.rejectHandshake(p, cif, REJ_ROGUE)
 
 			return nil
 		}
@@ -200,14 +204,10 @@ func newConnRequest(ln *listener, p packet.Packet) *connRequest {
 		// address family, as in libsrt. This is checked before the MSS is used, because the sizes derived from it
 		// are unsigned and would wrap around.
 		if min(cif.MaxTransmissionUnitSize, config.MSS) < minMSSSize(p.Header().Addr) {
-			cif.HandshakeType = packet.HandshakeType(REJ_ROGUE)
 			ln.log("handshake:recv:error", func() string {
 				return fmt.Sprintf("MTU is too small (%d bytes) to fit the minimal payload size (%d bytes)", min(cif.MaxTransmissionUnitSize, config.MSS), MIN_PAYLOAD_SIZE)
 			})
-			p.MarshalCIF(cif)
-			ln.log("handshake:send:dump", func() string { return p.Dump() })
-			ln.log("handshake:send:cif", func() string { return cif.String() })
-			ln.send(p)
+			ln.rejectHandshake(p, cif, REJ_ROGUE)
 
 			return nil
 		}
@@ -228,73 +228,49 @@ func newConnRequest(ln *listener, p packet.Packet) *connRequest {
 		if cif.Version == 4 {
 			// Check if the type (encryption field + extension field) has the value 2
 			if cif.EncryptionField != 0 || cif.ExtensionField != 2 {
-				cif.HandshakeType = packet.HandshakeType(REJ_ROGUE)
 				ln.log("handshake:recv:error", func() string { return "invalid type, expecting a value of 2 (UDT_DGRAM)" })
-				p.MarshalCIF(cif)
-				ln.log("handshake:send:dump", func() string { return p.Dump() })
-				ln.log("handshake:send:cif", func() string { return cif.String() })
-				ln.send(p)
+				ln.rejectHandshake(p, cif, REJ_ROGUE)
 
 				return nil
 			}
 		} else if cif.Version == 5 {
 			if cif.SRTHS == nil {
-				cif.HandshakeType = packet.HandshakeType(REJ_ROGUE)
 				ln.log("handshake:recv:error", func() string { return "missing handshake extension" })
-				p.MarshalCIF(cif)
-				ln.log("handshake:send:dump", func() string { return p.Dump() })
-				ln.log("handshake:send:cif", func() string { return cif.String() })
-				ln.send(p)
+				ln.rejectHandshake(p, cif, REJ_ROGUE)
 
 				return nil
 			}
 
 			// Check if the peer version is sufficient
 			if cif.SRTHS.SRTVersion < config.MinVersion {
-				cif.HandshakeType = packet.HandshakeType(REJ_VERSION)
 				ln.log("handshake:recv:error", func() string {
 					return fmt.Sprintf("peer version insufficient (%#06x), expecting at least %#06x", cif.SRTHS.SRTVersion, config.MinVersion)
 				})
-				p.MarshalCIF(cif)
-				ln.log("handshake:send:dump", func() string { return p.Dump() })
-				ln.log("handshake:send:cif", func() string { return cif.String() })
-				ln.send(p)
+				ln.rejectHandshake(p, cif, REJ_VERSION)
 
 				return nil
 			}
 
 			// Check the required SRT flags
 			if !cif.SRTHS.SRTFlags.TSBPDSND || !cif.SRTHS.SRTFlags.TSBPDRCV || !cif.SRTHS.SRTFlags.TLPKTDROP || !cif.SRTHS.SRTFlags.PERIODICNAK || !cif.SRTHS.SRTFlags.REXMITFLG {
-				cif.HandshakeType = packet.HandshakeType(REJ_ROGUE)
 				ln.log("handshake:recv:error", func() string { return "not all required flags are set" })
-				p.MarshalCIF(cif)
-				ln.log("handshake:send:dump", func() string { return p.Dump() })
-				ln.log("handshake:send:cif", func() string { return cif.String() })
-				ln.send(p)
+				ln.rejectHandshake(p, cif, REJ_ROGUE)
 
 				return nil
 			}
 
 			// We only support live streaming
 			if cif.SRTHS.SRTFlags.STREAM {
-				cif.HandshakeType = packet.HandshakeType(REJ_MESSAGEAPI)
 				ln.log("handshake:recv:error", func() string { return "only live streaming is supported" })
-				p.MarshalCIF(cif)
-				ln.log("handshake:send:dump", func() string { return p.Dump() })
-				ln.log("handshake:send:cif", func() string { return cif.String() })
-				ln.send(p)
+				ln.rejectHandshake(p, cif, REJ_MESSAGEAPI)
 
 				return nil
 			}
 
 			// We only support live congestion control
 			if cif.HasCongestionCtl && cif.CongestionCtl != "live" {
-				cif.HandshakeType = packet.HandshakeType(REJ_CONGESTION)
 				ln.log("handshake:recv:error", func() string { return "only live congestion control is supported" })
-				p.MarshalCIF(cif)
-				ln.log("handshake:send:dump", func() string { return p.Dump() })
-				ln.log("handshake:send:cif", func() string { return cif.String() })
-				ln.send(p)
+				ln.rejectHandshake(p, cif, REJ_CONGESTION)
 
 				return nil
 			}
@@ -307,14 +283,10 @@ func newConnRequest(ln *listener, p packet.Packet) *connRequest {
 
 			filter, err := fec.Negotiate(config.PacketFilter, peerFilter)
 			if err != nil {
-				cif.HandshakeType = packet.HandshakeType(REJ_FILTER)
 				ln.log("handshake:recv:error", func() string {
 					return fmt.Sprintf("incompatible packet filter (local %q, peer %q): %s", config.PacketFilter, peerFilter, err)
 				})
-				p.MarshalCIF(cif)
-				ln.log("handshake:send:dump", func() string { return p.Dump() })
-				ln.log("handshake:send:cif", func() string { return cif.String() })
-				ln.send(p)
+				ln.rejectHandshake(p, cif, REJ_FILTER)
 
 				return nil
 			}
@@ -327,12 +299,8 @@ func newConnRequest(ln *listener, p packet.Packet) *connRequest {
 
 			config.PacketFilter = filter
 		} else {
-			cif.HandshakeType = packet.HandshakeType(REJ_ROGUE)
 			ln.log("handshake:recv:error", func() string { return fmt.Sprintf("only HSv4 and HSv5 are supported (got HSv%d)", cif.Version) })
-			p.MarshalCIF(cif)
-			ln.log("handshake:send:dump", func() string { return p.Dump() })
-			ln.log("handshake:send:cif", func() string { return cif.String() })
-			ln.send(p)
+			ln.rejectHandshake(p, cif, REJ_ROGUE)
 
 			return nil
 		}
@@ -353,12 +321,8 @@ func newConnRequest(ln *listener, p packet.Packet) *connRequest {
 		if cif.SRTKM != nil {
 			cr, err := crypto.New(int(cif.SRTKM.KLen))
 			if err != nil {
-				cif.HandshakeType = packet.HandshakeType(REJ_ROGUE)
 				ln.log("handshake:recv:error", func() string { return fmt.Sprintf("crypto: %s", err) })
-				p.MarshalCIF(cif)
-				ln.log("handshake:send:dump", func() string { return p.Dump() })
-				ln.log("handshake:send:cif", func() string { return cif.String() })
-				ln.send(p)
+				ln.rejectHandshake(p, cif, REJ_ROGUE)
 
 				return nil
 			}
@@ -480,11 +444,8 @@ func (req *connRequest) Reject(reason RejectionReason) {
 	p.Header().Timestamp = uint32(time.Since(req.ln.start).Microseconds())
 	p.Header().DestinationSocketId = req.peerSocketId
 	p.Header().LocalAddr = req.localAddr
-	req.handshake.HandshakeType = packet.HandshakeType(reason)
-	p.MarshalCIF(req.handshake)
-	req.ln.log("handshake:send:dump", func() string { return p.Dump() })
-	req.ln.log("handshake:send:cif", func() string { return req.handshake.String() })
-	req.ln.send(p)
+
+	req.ln.rejectHandshake(p, req.handshake, reason)
 
 	delete(req.ln.conns, req.socketId)
 	delete(req.ln.connsByPeer, newPeerKey(req.addr, req.peerSocketId))
