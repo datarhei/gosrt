@@ -2,7 +2,6 @@ package srt
 
 import (
 	"bytes"
-	"errors"
 	"net"
 	"os"
 	"strconv"
@@ -204,20 +203,23 @@ func dialWithMTU(t *testing.T, mtu uint32) (Conn, error) {
 			return err
 		}
 
+		// Other packets are ignored, e.g. a late packet to this port from a connection of an earlier test
 		receive := func() (net.Addr, *packet.CIFHandshake, error) {
-			n, addr, err := ln.ReadFrom(buf)
-			if err != nil {
-				return nil, nil, err
+			for {
+				n, addr, err := ln.ReadFrom(buf)
+				if err != nil {
+					return nil, nil, err
+				}
+				p, err := packet.NewPacketFromData(addr, buf[:n])
+				if err != nil {
+					continue
+				}
+				if !p.Header().IsControlPacket || p.Header().ControlType != packet.CTRLTYPE_HANDSHAKE {
+					continue
+				}
+				cif := &packet.CIFHandshake{}
+				return addr, cif, p.UnmarshalCIF(cif)
 			}
-			p, err := packet.NewPacketFromData(addr, buf[:n])
-			if err != nil {
-				return nil, nil, err
-			}
-			if !p.Header().IsControlPacket || p.Header().ControlType != packet.CTRLTYPE_HANDSHAKE {
-				return nil, nil, errors.New("expected a handshake")
-			}
-			cif := &packet.CIFHandshake{}
-			return addr, cif, p.UnmarshalCIF(cif)
 		}
 
 		// Induction
