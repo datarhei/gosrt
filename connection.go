@@ -1376,28 +1376,28 @@ func (c *srtConn) handleHSRequest(p packet.Packet) {
 
 	// Check the required SRT flags
 	if !cif.SRTFlags.TSBPDSND {
-		c.log("control:recv:HSRes:error", func() string { return "TSBPDSND flag must be set" })
+		c.log("control:recv:HSReq:error", func() string { return "TSBPDSND flag must be set" })
 		c.close(fmt.Errorf("%w: %s", ErrHandshake, "TSBPDSND flag must be set"))
 
 		return
 	}
 
 	if !cif.SRTFlags.TLPKTDROP {
-		c.log("control:recv:HSRes:error", func() string { return "TLPKTDROP flag must be set" })
+		c.log("control:recv:HSReq:error", func() string { return "TLPKTDROP flag must be set" })
 		c.close(fmt.Errorf("%w: %s", ErrHandshake, "TLPKTDROP flag must be set"))
 
 		return
 	}
 
 	if !cif.SRTFlags.CRYPT {
-		c.log("control:recv:HSRes:error", func() string { return "CRYPT flag must be set" })
+		c.log("control:recv:HSReq:error", func() string { return "CRYPT flag must be set" })
 		c.close(fmt.Errorf("%w: %s", ErrHandshake, "CRYPT flag must be set"))
 
 		return
 	}
 
 	if !cif.SRTFlags.REXMITFLG {
-		c.log("control:recv:HSRes:error", func() string { return "REXMITFLG flag must be set" })
+		c.log("control:recv:HSReq:error", func() string { return "REXMITFLG flag must be set" })
 		c.close(fmt.Errorf("%w: %s", ErrHandshake, "REXMITFLG flag must be set"))
 
 		return
@@ -1506,7 +1506,7 @@ func (c *srtConn) handleHSResponse(p packet.Packet) {
 
 	// These flag was introduced in HSv5 and should not be set in HSv4
 	if cif.SRTFlags.STREAM {
-		c.log("control:recv:HSReq:error", func() string { return "STREAM flag is set" })
+		c.log("control:recv:HSRes:error", func() string { return "STREAM flag is set" })
 		c.close(fmt.Errorf("%w: %s", ErrHandshake, "STREAM flag is set"))
 		return
 	}

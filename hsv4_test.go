@@ -50,6 +50,11 @@ func newHSv4ConnWith(t *testing.T, config Config, isCaller bool, cr crypto.Crypt
 		keyBaseEncryption = packet.UnencryptedPacket
 	}
 
+	logger := config.Logger
+	if logger == nil {
+		logger = NewLogger(nil)
+	}
+
 	c := newSRTConn(srtConnConfig{
 		version:                     4,
 		isCaller:                    isCaller,
@@ -65,7 +70,7 @@ func newHSv4ConnWith(t *testing.T, config Config, isCaller bool, cr crypto.Crypt
 		crypto:                      cr,
 		keyBaseEncryption:           keyBaseEncryption,
 		onSend:                      onSend,
-		logger:                      NewLogger(nil),
+		logger:                      logger,
 	})
 	t.Cleanup(func() { c.Close() })
 

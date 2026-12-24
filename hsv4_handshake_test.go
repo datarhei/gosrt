@@ -139,6 +139,7 @@ func TestHSv4HSRequestChecks(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				config := hsv4Config(true)
 				config.PacketFilter = tc.filter
+				config.Logger = NewLogger([]string{"control:recv:HSReq:error", "control:recv:HSRes:error"})
 
 				sent := &hsv4Sent{}
 				c := newHSv4ConnWith(t, config, false, nil, sent.onSend(t))
@@ -151,6 +152,7 @@ func TestHSv4HSRequestChecks(t *testing.T) {
 
 				require.ErrorIs(t, c.CloseReason(), ErrHandshake)
 				require.ErrorContains(t, c.CloseReason(), tc.err)
+				require.Equal(t, []string{"control:recv:HSReq:error: " + tc.err}, collectLogs(config.Logger))
 
 				sent.lock.Lock()
 				defer sent.lock.Unlock()
@@ -175,6 +177,7 @@ func TestHSv4HSResponseChecks(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				config := hsv4Config(true)
 				config.PacketFilter = tc.filter
+				config.Logger = NewLogger([]string{"control:recv:HSReq:error", "control:recv:HSRes:error"})
 
 				c := newHSv4Conn(t, config, true, nil)
 
@@ -187,6 +190,7 @@ func TestHSv4HSResponseChecks(t *testing.T) {
 
 				require.ErrorIs(t, c.CloseReason(), ErrHandshake)
 				require.ErrorContains(t, c.CloseReason(), tc.err)
+				require.Equal(t, []string{"control:recv:HSRes:error: " + tc.err}, collectLogs(config.Logger))
 			})
 		})
 	}
