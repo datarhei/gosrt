@@ -366,6 +366,9 @@ func (dl *dialer) checkKeyMaterial(cif *packet.CIFHandshake) error {
 		return fmt.Errorf("%w: the peer has no passphrase", ErrKeyMaterial)
 	case packet.KM_BADSECRET:
 		return fmt.Errorf("%w: the peer has a different passphrase", ErrKeyMaterial)
+	case packet.KM_BADCRYPTOMODE:
+		// libsrt with AES-GCM, which gosrt doesn't support
+		return fmt.Errorf("%w: the peer uses another cipher mode", ErrKeyMaterial)
 	default:
 		return fmt.Errorf("%w: the peer reported error %d", ErrKeyMaterial, cif.SRTKM.Error)
 	}

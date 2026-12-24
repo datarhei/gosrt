@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- A key material response with the error 5 (`SRT_KM_S_BADCRYPTOMODE`), which libsrt with AES-GCM sends since v1.5.2, failed to parse, so the dial timed out. The dial now fails with an error that wraps `ErrKeyMaterial` ("the peer uses another cipher mode").
 - Rejection reasons in error messages and logs, e.g. "connection rejected: REJECT (1004)", were shown in base 32, e.g. "REJECT (vc)". They are shown as decimal numbers now, as libsrt and the SRT RFC draft list them.
 
 ## [v0.15.0] - 2026-12-24

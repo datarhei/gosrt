@@ -1647,6 +1647,9 @@ func (c *srtConn) handleKMResponse(p packet.Packet) {
 			} else if cif.Error == packet.KM_BADSECRET {
 				c.log("control:recv:KMRes:error", func() string { return "peer has a different passphrase" })
 				reason = fmt.Errorf("%w: peer has a different passphrase", ErrKeyMaterial)
+			} else if cif.Error == packet.KM_BADCRYPTOMODE {
+				c.log("control:recv:KMRes:error", func() string { return "peer uses another cipher mode" })
+				reason = fmt.Errorf("%w: peer uses another cipher mode", ErrKeyMaterial)
 			}
 			// As in libsrt, without EnforcedEncryption the failed key exchange is only reported
 			if c.config.EnforcedEncryption {

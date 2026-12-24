@@ -99,6 +99,15 @@ func TestDialHandshakeResponses(t *testing.T) {
 			err: `incompatible packet filter (local "fec,cols:10", peer "fec,cols:5")`,
 		},
 		{
+			// libsrt with AES-GCM (since 1.5.2) answers a key with AES-CTR with this error
+			name:   "another cipher mode",
+			config: func(c *Config) { c.Passphrase = "foobarfoobar" },
+			conclusion: func(cif *packet.CIFHandshake) {
+				cif.SRTKM = &packet.CIFKeyMaterialExtension{Error: packet.KM_BADCRYPTOMODE}
+			},
+			err: "the peer uses another cipher mode",
+		},
+		{
 			// Without a passphrase, a response with key material means that the peer encrypts
 			name: "peer encrypts without a passphrase",
 			conclusion: func(cif *packet.CIFHandshake) {

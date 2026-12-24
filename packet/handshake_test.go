@@ -328,7 +328,7 @@ func TestKMString(t *testing.T) {
 
 func TestHandshakeKMErrorResponse(t *testing.T) {
 	// A KM error response has no key. It must be parsed, such that the caller learns why the key exchange failed.
-	for _, kmError := range []uint32{KM_NOSECRET, KM_BADSECRET} {
+	for _, kmError := range []uint32{KM_NOSECRET, KM_BADSECRET, KM_BADCRYPTOMODE} {
 		cif := &CIFHandshake{
 			Version:                     5,
 			InitialPacketSequenceNumber: circular.New(0, MAX_SEQUENCENUMBER),

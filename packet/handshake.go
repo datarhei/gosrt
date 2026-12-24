@@ -182,7 +182,7 @@ func (c *CIFHandshake) Unmarshal(data []byte) error {
 				return fmt.Errorf("CIFKeyMaterialExtension: %w", err)
 			}
 
-			// An error response (KM_NOSECRET, KM_BADSECRET) has no key
+			// An error response (KM_NOSECRET, KM_BADSECRET, KM_BADCRYPTOMODE) has no key
 			if c.SRTKM.Error == 0 {
 				if c.EncryptionField == 0 {
 					// using default cipher family and key size (AES-128)
@@ -567,9 +567,11 @@ func (c *CIFHandshakeExtension) Marshal(w io.Writer) error {
 
 // 3.2.2.  Key Material
 
+// The errors in a key material response, as libsrt's SRT_KM_STATE
 const (
-	KM_NOSECRET  uint32 = 3
-	KM_BADSECRET uint32 = 4
+	KM_NOSECRET      uint32 = 3 // the peer has no passphrase
+	KM_BADSECRET     uint32 = 4 // the peer has a different passphrase
+	KM_BADCRYPTOMODE uint32 = 5 // the peer uses another cipher mode (AES-CTR or AES-GCM), since libsrt 1.5.2
 )
 
 // CIFKeyMaterialExtension represents the Key Material message. It is used as part of
@@ -625,7 +627,7 @@ func (c *CIFKeyMaterialExtension) Unmarshal(data []byte) error {
 	if len(data) == 4 {
 		// This is an error response
 		c.Error = binary.LittleEndian.Uint32(data[0:])
-		if c.Error != KM_NOSECRET && c.Error != KM_BADSECRET {
+		if c.Error != KM_NOSECRET && c.Error != KM_BADSECRET && c.Error != KM_BADCRYPTOMODE {
 			return fmt.Errorf("invalid error (%d)", c.Error)
 		}
 		return nil
