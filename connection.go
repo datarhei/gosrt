@@ -464,10 +464,7 @@ func newSRTConn(config srtConnConfig) *srtConn {
 		Now:          func() uint64 { return c.tsbpdTimeBase + c.getTimestamp() },
 	})
 
-	// 4.6.  Too-Late Packet Drop -> 125% of SRT latency, at least 1 second
-	// https://github.com/Haivision/srt/blob/master/docs/API/API-socket-options.md#SRTO_SNDDROPDELAY
-	c.dropThreshold = max(uint64(float64(c.peerTsbpdDelay)*1.25)+uint64(c.config.SendDropDelay.Microseconds()), uint64(time.Second.Microseconds()))
-	c.dropThreshold += 20_000
+	c.dropThreshold = c.sendDropThreshold(c.peerTsbpdDelay)
 
 	c.snd = live.NewSender(live.SendConfig{
 		InitialSequenceNumber: c.initialPacketSequenceNumber,
@@ -1524,14 +1521,28 @@ func (c *srtConn) handleHSResponse(p packet.Packet) {
 		return
 	}
 
+	// The latency of the peer as receiver, in milliseconds
 	sendTsbpdDelay := max(cif.SendTSBPDDelay, uint16(c.config.PeerLatency.Milliseconds()))
 
-	c.dropThreshold = max(uint64(float64(sendTsbpdDelay)*1.25)+uint64(c.config.SendDropDelay.Microseconds()), uint64(time.Second.Microseconds()))
-	c.dropThreshold += 20_000
+	c.statisticsLock.Lock()
+	c.peerTsbpdDelay = uint64(sendTsbpdDelay) * 1000
+	c.statisticsLock.Unlock()
+
+	c.dropThreshold = c.sendDropThreshold(uint64(sendTsbpdDelay) * 1000)
 
 	c.snd.SetDropThreshold(c.dropThreshold)
 
 	c.stopHSRequests()
+}
+
+// sendDropThreshold returns after how long the sender drops a packet that hasn't been acknowledged, in microseconds,
+// for the latency of the peer as receiver, in microseconds (4.6.  Too-Late Packet Drop): 125% of the latency plus
+// SendDropDelay, at least 1 second, and 20 ms for the reaction time of the peers.
+// https://github.com/Haivision/srt/blob/master/docs/API/API-socket-options.md#SRTO_SNDDROPDELAY
+func (c *srtConn) sendDropThreshold(peerTsbpdDelay uint64) uint64 {
+	threshold := max(uint64(float64(peerTsbpdDelay)*1.25)+uint64(c.config.SendDropDelay.Microseconds()), uint64(time.Second.Microseconds()))
+
+	return threshold + 20_000
 }
 
 // handleKMRequest checks if the key material is valid and responds with a KM response.

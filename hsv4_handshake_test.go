@@ -294,3 +294,25 @@ func TestKMRequestWithoutEncryption(t *testing.T) {
 		require.Contains(t, collectLogs(config.Logger), "control:recv:KMReq:error: connection is not encrypted")
 	})
 }
+
+func TestHSv4DropThreshold(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := newHSv4Conn(t, hsv4Config(true), true, nil)
+
+		// The receiver confirms a latency of 2 s
+		response := &packet.CIFHandshakeExtension{}
+		require.NoError(t, response.Unmarshal(hsv4HSResponse(t).Data()))
+		response.SendTSBPDDelay = 2000
+
+		c.handlePacket(hsv4Response(t, packet.EXTTYPE_HSRSP, response))
+		synctest.Wait()
+		require.NoError(t, c.CloseReason())
+
+		// As for HSv5: 125% of the latency, plus SendDropDelay (1 s), plus 20 ms, in microseconds
+		require.Equal(t, uint64(2_500_000+1_000_000+20_000), c.dropThreshold)
+
+		stats := Statistics{}
+		c.Stats(&stats)
+		require.Equal(t, uint64(2000), stats.Instantaneous.MsSendTsbPdDelay)
+	})
+}
