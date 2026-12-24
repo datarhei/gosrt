@@ -450,7 +450,7 @@ A connection whose packets can't be decrypted drops them and counts them in `Pkt
 
 ## Writing data
 
-`Conn.Write` treats the data as a stream: it splits it into packets of the payload size (`PayloadSize`, 1456 bytes by default) and sends the rest in a shorter packet. This is different from libsrt, which sends each write in a single packet and rejects a write that doesn't fit into one. `Write` may be called concurrently, each call is sent as a whole.
+`Conn.Write` treats the data as a stream: it splits it into packets of the payload size (`PayloadSize`, 1456 bytes by default, 1436 bytes with IPv6, see below) and sends the rest in a shorter packet. This is different from libsrt, which sends each write in a single packet and rejects a write that doesn't fit into one. `Write` may be called concurrently, each call is sent as a whole.
 
 Many receivers expect MPEG-TS in SRT packets that carry whole MPEG-TS packets of 188 bytes, and some, e.g. SRS, reject other packets. With the default payload size, a write of more than 1456 bytes is split into packets that aren't a multiple of 188 bytes, even if the data is. There are two ways to avoid that:
 
@@ -463,6 +463,8 @@ config.WriteAlignment = 188 // MPEG-TS
 ```
 
 `WriteAlignment` must not be larger than `PayloadSize`. It's not an SRT option and can't be set in an SRT URL. `WritePacket` sends packets as they are.
+
+The payload size is reduced if a packet wouldn't fit into the MSS (`MSS`, 1500 bytes by default) otherwise, i.e. into the MTU of the network: if the peer announces a smaller MSS, and with IPv6, whose header is 20 bytes larger than the one of IPv4 (1436 bytes instead of 1456 bytes), as in libsrt. An IPv4-mapped IPv6 address counts as IPv4. A reduction is logged on the topic `dial` or `listen`.
 
 ## Receive buffer and flow control
 

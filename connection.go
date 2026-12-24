@@ -382,12 +382,12 @@ func newSRTConn(config srtConnConfig) *srtConn {
 			// An FEC packet carries an extra header in addition to the XORed payload, so it's larger than the
 			// largest data packet. As in libsrt (CUDT::checkApplyFilterConfig and CUDT::setupCC), the payload
 			// size is only reduced if the FEC packets wouldn't fit into the MSS otherwise.
-			maxPayloadSize := c.config.MSS - uint32(SRT_HEADER_SIZE+UDP_HEADER_SIZE+fec.ExtraHeaderSize)
-			if payloadSize > maxPayloadSize {
+			maxPayload := maxPayloadSize(c.config.MSS, c.remoteAddr) - fec.ExtraHeaderSize
+			if payloadSize > maxPayload {
 				c.log("connection:filter", func() string {
-					return fmt.Sprintf("due to the %d bytes of the FEC header, the payload size is reduced from %d to %d bytes", fec.ExtraHeaderSize, payloadSize, maxPayloadSize)
+					return fmt.Sprintf("due to the %d bytes of the FEC header, the payload size is reduced from %d to %d bytes", fec.ExtraHeaderSize, payloadSize, maxPayload)
 				})
-				payloadSize = maxPayloadSize
+				payloadSize = maxPayload
 			}
 		} else {
 			c.log("connection:error", func() string { return fmt.Sprintf("invalid FEC config: %s", err) })

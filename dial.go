@@ -657,23 +657,28 @@ func (dl *dialer) handleHandshake(p packet.Packet) {
 			}
 		}
 
-		// If the peer has a smaller MTU size, adjust to it
-		if cif.MaxTransmissionUnitSize < dl.config.MSS {
-			// Checked before the MSS is used, because the sizes derived from it are unsigned and would wrap around
-			if cif.MaxTransmissionUnitSize < MIN_MSS_SIZE {
-				dl.sendShutdown(cif.SRTSocketId)
+		// If the peer has a smaller MTU size, adjust to it. The minimal MSS depends on the address family, as in
+		// libsrt. Checked before the MSS is used, because the sizes derived from it are unsigned and would wrap around.
+		mss := min(dl.config.MSS, cif.MaxTransmissionUnitSize)
+		if mss < minMSSSize(dl.remoteAddr) {
+			dl.sendShutdown(cif.SRTSocketId)
 
-				dl.handshakeResult(connResponse{
-					conn: nil,
-					err:  fmt.Errorf("effective MSS too small (%d bytes) to fit the minimal payload size (%d bytes)", cif.MaxTransmissionUnitSize, MIN_PAYLOAD_SIZE),
-				})
+			dl.handshakeResult(connResponse{
+				conn: nil,
+				err:  fmt.Errorf("effective MSS too small (%d bytes) to fit the minimal payload size (%d bytes)", mss, MIN_PAYLOAD_SIZE),
+			})
 
-				return
-			}
+			return
+		}
+		dl.config.MSS = mss
 
-			// As in libsrt, the configured payload size is kept, unless it doesn't fit into the smaller MSS
-			dl.config.MSS = cif.MaxTransmissionUnitSize
-			dl.config.PayloadSize = min(dl.config.PayloadSize, dl.config.MSS-SRT_HEADER_SIZE-UDP_HEADER_SIZE)
+		// As in libsrt, the configured payload size is kept, unless it doesn't fit into the MSS with the headers of
+		// the peer's address family, e.g. 1436 bytes for IPv6 with an MSS of 1500 bytes (libsrt's CUDT::setupCC)
+		if maxPayload := maxPayloadSize(dl.config.MSS, dl.remoteAddr); dl.config.PayloadSize > maxPayload {
+			dl.log("dial", func() string {
+				return fmt.Sprintf("the payload size is reduced from %d to %d bytes to fit into the MSS of %d bytes", dl.config.PayloadSize, maxPayload, dl.config.MSS)
+			})
+			dl.config.PayloadSize = maxPayload
 		}
 
 		// Create a new connection

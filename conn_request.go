@@ -196,12 +196,13 @@ func newConnRequest(ln *listener, p packet.Packet) *connRequest {
 			return nil
 		}
 
-		// Peer is advertising a too small MSS, the minimal payload doesn't fit. This is checked before
-		// the MSS is used, because the sizes derived from it are unsigned and would wrap around.
-		if cif.MaxTransmissionUnitSize < MIN_MSS_SIZE {
+		// Peer is advertising a too small MSS, the minimal payload doesn't fit. The minimal MSS depends on the
+		// address family, as in libsrt. This is checked before the MSS is used, because the sizes derived from it
+		// are unsigned and would wrap around.
+		if min(cif.MaxTransmissionUnitSize, config.MSS) < minMSSSize(p.Header().Addr) {
 			cif.HandshakeType = packet.HandshakeType(REJ_ROGUE)
 			ln.log("handshake:recv:error", func() string {
-				return fmt.Sprintf("MTU is too small (%d bytes) to fit the minimal payload size (%d bytes)", cif.MaxTransmissionUnitSize, MIN_PAYLOAD_SIZE)
+				return fmt.Sprintf("MTU is too small (%d bytes) to fit the minimal payload size (%d bytes)", min(cif.MaxTransmissionUnitSize, config.MSS), MIN_PAYLOAD_SIZE)
 			})
 			p.MarshalCIF(cif)
 			ln.log("handshake:send:dump", func() string { return p.Dump() })
@@ -212,10 +213,15 @@ func newConnRequest(ln *listener, p packet.Packet) *connRequest {
 		}
 
 		// If the peer has a smaller MTU size, adjust to it
-		if cif.MaxTransmissionUnitSize < config.MSS {
-			// As in libsrt, the configured payload size is kept, unless it doesn't fit into the smaller MSS
-			config.MSS = cif.MaxTransmissionUnitSize
-			config.PayloadSize = min(config.PayloadSize, config.MSS-SRT_HEADER_SIZE-UDP_HEADER_SIZE)
+		config.MSS = min(config.MSS, cif.MaxTransmissionUnitSize)
+
+		// As in libsrt, the configured payload size is kept, unless it doesn't fit into the MSS with the headers of
+		// the peer's address family, e.g. 1436 bytes for IPv6 with an MSS of 1500 bytes (libsrt's CUDT::setupCC)
+		if maxPayload := maxPayloadSize(config.MSS, p.Header().Addr); config.PayloadSize > maxPayload {
+			ln.log("listen", func() string {
+				return fmt.Sprintf("the payload size is reduced from %d to %d bytes to fit into the MSS of %d bytes", config.PayloadSize, maxPayload, config.MSS)
+			})
+			config.PayloadSize = maxPayload
 		}
 
 		// We only support HSv4 and HSv5

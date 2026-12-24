@@ -39,6 +39,8 @@ Upgrade note: the receive buffer is now bounded, by default to 8192 packets as i
 
 ### Fixed
 
+- With IPv6, the payload size is reduced to fit into the MSS with the 20 bytes larger IPv6 header, as in libsrt (1436 bytes with an MSS of 1500 bytes). Before, packets with the default payload size of 1456 bytes were 20 bytes larger than the MTU and were fragmented. The minimal MSS also depends on the IP version, as in libsrt.
+- The error message of `Config.Validate` for a `PayloadSize` that doesn't fit into the MSS said "MSS - -12" instead of "MSS - 44".
 - With FEC, the payload size is only reduced by the 4 bytes of the FEC header if the FEC packets wouldn't fit into the MSS otherwise, as in libsrt. Before, it was always reduced, e.g. from 1316 to 1312 bytes, such that the packets didn't carry whole MPEG-TS packets anymore.
 - `Write` can be called concurrently, as for a `net.Conn`. Before, concurrent calls raced on the write buffer.
 - After `Write` failed because the write queue was full, the data that hadn't been queued yet was sent with the next `Write`. It's discarded now.

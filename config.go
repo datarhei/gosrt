@@ -2,6 +2,7 @@ package srt
 
 import (
 	"fmt"
+	"net"
 	"net/url"
 	"strconv"
 	"syscall"
@@ -12,7 +13,8 @@ import (
 )
 
 const (
-	UDP_HEADER_SIZE     = 28
+	UDP_HEADER_SIZE     = 28 // IPv4 and UDP header
+	UDP6_HEADER_SIZE    = 48 // IPv6 and UDP header
 	SRT_HEADER_SIZE     = 16
 	MIN_MSS_SIZE        = 76
 	MAX_MSS_SIZE        = 1500
@@ -783,7 +785,7 @@ func (c *Config) Validate() error {
 	}
 
 	if c.PayloadSize > c.MSS-uint32(SRT_HEADER_SIZE+UDP_HEADER_SIZE) {
-		return fmt.Errorf("config: PayloadSize must not be larger than %d (MSS - %d)", c.MSS-uint32(SRT_HEADER_SIZE+UDP_HEADER_SIZE), SRT_HEADER_SIZE-UDP_HEADER_SIZE)
+		return fmt.Errorf("config: PayloadSize must not be larger than %d (MSS - %d)", c.MSS-uint32(SRT_HEADER_SIZE+UDP_HEADER_SIZE), SRT_HEADER_SIZE+UDP_HEADER_SIZE)
 	}
 
 	if c.PBKeylen != 16 && c.PBKeylen != 24 && c.PBKeylen != 32 {
@@ -855,6 +857,28 @@ func (c *Config) receiveBufferPackets() uint32 {
 	packets := max(MIN_FC_PACKETS, c.ReceiverBufferSize/(c.MSS-UDP_HEADER_SIZE))
 
 	return min(packets, c.FC)
+}
+
+// udpHeaderSize returns the size of the IP and UDP headers of the packets to or from addr, as libsrt's
+// CPacket::UDP_HDR_SIZE and UDP_HDR_SIZE_IPv6: 28 bytes for IPv4, 48 bytes for IPv6. An IPv4-mapped IPv6 address
+// (::ffff:a.b.c.d) is IPv4 on the wire.
+func udpHeaderSize(addr net.Addr) uint32 {
+	if a, ok := addr.(*net.UDPAddr); ok && a.IP.To4() == nil && a.IP.To16() != nil {
+		return UDP6_HEADER_SIZE
+	}
+
+	return UDP_HEADER_SIZE
+}
+
+// minMSSSize returns the smallest MSS for addr that leaves room for the minimal payload, as libsrt's MinimumMSS.
+func minMSSSize(addr net.Addr) uint32 {
+	return MIN_PAYLOAD_SIZE + SRT_HEADER_SIZE + udpHeaderSize(addr)
+}
+
+// maxPayloadSize returns the largest payload that fits into the MSS for packets to addr. The MSS must be at least
+// minMSSSize(addr).
+func maxPayloadSize(mss uint32, addr net.Addr) uint32 {
+	return mss - SRT_HEADER_SIZE - udpHeaderSize(addr)
 }
 
 // udpReceiveBufferSize returns the size of the UDP socket's receive buffer in bytes: UDPReceiveBufferSize or, if
