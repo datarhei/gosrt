@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Rejection reasons in error messages and logs, e.g. "connection rejected: REJECT (1004)", were shown in base 32, e.g. "REJECT (vc)". They are shown as decimal numbers now, as libsrt and the SRT RFC draft list them.
+
 ## [v0.15.0] - 2026-12-24
 
 Upgrade notes:

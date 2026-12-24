@@ -91,7 +91,8 @@ func (h HandshakeType) String() string {
 		return "INDUCTION"
 	}
 
-	return "REJECT (" + strconv.FormatUint(uint64(h), 32) + ")"
+	// Any other value is a rejection reason, e.g. 1004 (REJ_ROGUE)
+	return "REJECT (" + strconv.FormatUint(uint64(h), 10) + ")"
 }
 
 func (h HandshakeType) IsHandshake() bool {

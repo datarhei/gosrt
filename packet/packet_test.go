@@ -174,3 +174,16 @@ func BenchmarkBufferpool(b *testing.B) {
 		pool.Put(p)
 	}
 }
+
+func TestHandshakeTypeString(t *testing.T) {
+	require.Equal(t, "INDUCTION", HSTYPE_INDUCTION.String())
+	require.Equal(t, "CONCLUSION", HSTYPE_CONCLUSION.String())
+	require.Equal(t, "WAVEHAND", HSTYPE_WAVEHAND.String())
+	require.Equal(t, "AGREEMENT", HSTYPE_AGREEMENT.String())
+	require.Equal(t, "DONE", HSTYPE_DONE.String())
+
+	// A rejection reason is shown as the decimal number, as libsrt and the RFC draft list them
+	require.Equal(t, "REJECT (1004)", HandshakeType(1004).String())
+	require.True(t, HandshakeType(1004).IsRejection())
+	require.False(t, HSTYPE_CONCLUSION.IsRejection())
+}
