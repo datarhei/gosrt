@@ -24,10 +24,31 @@ type hsv4Requests struct {
 // newHSv4Conn returns an encrypted HSv4 connection, as it is after the handshake. It must be called in a synctest
 // bubble.
 func newHSv4Conn(t *testing.T, config Config, isCaller bool, requests *hsv4Requests) *srtConn {
-	addr := &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 6000}
-
 	cr, err := crypto.New(16)
 	require.NoError(t, err)
+
+	return newHSv4ConnWith(t, config, isCaller, cr, func(p packet.Packet) {
+		if !p.Header().IsControlPacket || p.Header().ControlType != packet.CTRLTYPE_USER || requests == nil {
+			return
+		}
+		switch p.Header().SubType {
+		case packet.EXTTYPE_HSREQ:
+			requests.hs.Add(1)
+		case packet.EXTTYPE_KMREQ:
+			requests.km.Add(1)
+		}
+	})
+}
+
+// newHSv4ConnWith returns an HSv4 connection with the given crypto (nil for none, as before the key material
+// request) that passes the packets it sends to onSend. It must be called in a synctest bubble.
+func newHSv4ConnWith(t *testing.T, config Config, isCaller bool, cr crypto.Crypto, onSend func(p packet.Packet)) *srtConn {
+	addr := &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 6000}
+
+	keyBaseEncryption := packet.EvenKeyEncrypted
+	if cr == nil {
+		keyBaseEncryption = packet.UnencryptedPacket
+	}
 
 	c := newSRTConn(srtConnConfig{
 		version:                     4,
@@ -42,19 +63,9 @@ func newHSv4Conn(t *testing.T, config Config, isCaller bool, requests *hsv4Reque
 		peerTsbpdDelay:              uint64((120 * time.Millisecond).Microseconds()),
 		initialPacketSequenceNumber: circular.New(0, packet.MAX_SEQUENCENUMBER),
 		crypto:                      cr,
-		keyBaseEncryption:           packet.EvenKeyEncrypted,
-		onSend: func(p packet.Packet) {
-			if !p.Header().IsControlPacket || p.Header().ControlType != packet.CTRLTYPE_USER || requests == nil {
-				return
-			}
-			switch p.Header().SubType {
-			case packet.EXTTYPE_HSREQ:
-				requests.hs.Add(1)
-			case packet.EXTTYPE_KMREQ:
-				requests.km.Add(1)
-			}
-		},
-		logger: NewLogger(nil),
+		keyBaseEncryption:           keyBaseEncryption,
+		onSend:                      onSend,
+		logger:                      NewLogger(nil),
 	})
 	t.Cleanup(func() { c.Close() })
 
