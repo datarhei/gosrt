@@ -790,11 +790,13 @@ func (c *srtConn) pop(p packet.Packet) {
 
 	if !p.Header().IsControlPacket {
 		c.cryptoLock.Lock()
-		if c.crypto != nil {
+		// As in libsrt, a retransmission is sent as it was the first time: its payload is still encrypted, and its
+		// key flag names the key it has been encrypted with, which may not be the current one anymore. The receiver
+		// has that key until the next one is announced. And only new packets count towards the key refresh, see
+		// CSndBuffer::readData and checkSndKMRefresh in libsrt.
+		if c.crypto != nil && !p.Header().RetransmittedPacketFlag {
 			p.Header().KeyBaseEncryptionFlag = c.keyBaseEncryption
-			if !p.Header().RetransmittedPacketFlag {
-				c.crypto.EncryptOrDecryptPayload(p.Data(), p.Header().KeyBaseEncryptionFlag, p.Header().PacketSequenceNumber.Val())
-			}
+			c.crypto.EncryptOrDecryptPayload(p.Data(), p.Header().KeyBaseEncryptionFlag, p.Header().PacketSequenceNumber.Val())
 
 			c.kmPreAnnounceCountdown--
 			c.kmRefreshCountdown--

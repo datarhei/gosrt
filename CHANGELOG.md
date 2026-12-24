@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- On encrypted connections, a packet that was lost before a key switch and retransmitted after it was marked with the new key, although it was encrypted with the old one. The receiver decrypted it with the wrong key and delivered garbage. As in libsrt, a retransmission keeps the key it was encrypted with (#189).
+- Retransmissions counted towards `KMRefreshRate` and `KMPreAnnounce`, so with many retransmissions the keys were switched earlier than configured. As in libsrt, only new packets count (#189).
+
 ## [v0.15.0] - 2026-12-24
 
 Upgrade notes:
