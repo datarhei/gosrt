@@ -6,7 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-Upgrade note: the receive buffer is now bounded, by default to 8192 packets as in libsrt, and `ReceiverBufferSize` and `FC` take effect. Streams with more packets between their arrival and their delivery than the receive buffer holds (e.g. more than about 40 Mbit/s with a latency of 2 s) need a larger `ReceiverBufferSize`. See "Receive buffer and flow control" in the README for how to size it, and `PktRecvBufferFull` in the statistics for how to notice a receive buffer that is too small.
+## [v0.15.0] - 2026-12-24
+
+Upgrade notes:
+
+- The receive buffer is now bounded, by default to 8192 packets as in libsrt, and `ReceiverBufferSize` and `FC` take effect. Streams with more packets between their arrival and their delivery than the receive buffer holds (e.g. more than about 40 Mbit/s with a latency of 2 s) need a larger `ReceiverBufferSize`. See "Receive buffer and flow control" in the README for how to size it, and `PktRecvBufferFull` in the statistics for how to notice a receive buffer that is too small.
+- `EnforcedEncryption` (the default) is now applied by the dialer and the listener, as in libsrt. A connection between peers whose passphrase settings don't match fails, where it may have been established before.
+- `PktRecvDrop` and `ByteRecvDrop` count the packets that haven't been delivered, as in libsrt. Monitoring that relies on their old meaning has to be adjusted.
+- The interfaces `Conn` and `ConnRequest` have new methods. Own implementations, e.g. mocks in tests, need them.
+- `Config.Validate` rejects an `FC` below 32 and latencies above 65,535 ms. `ReceiveConfig.MaxDropDistance` of package `congestion/live` has been removed.
+- The UDP socket's receive buffer is enlarged to 12,288,000 bytes by default. On Linux, the kernel caps it at `net.core.rmem_max`, which is often only 208 KiB. Raise it to get the full buffer, see "UDP socket buffers" in the README.
 
 ### Added
 
@@ -423,7 +432,8 @@ Upgrade note: the receive buffer is now bounded, by default to 8192 packets as i
 - Topic-based logging via `NewLogger`.
 - Example client and server in contrib/client and contrib/server.
 
-[Unreleased]: https://github.com/datarhei/gosrt/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/datarhei/gosrt/compare/v0.15.0...HEAD
+[v0.15.0]: https://github.com/datarhei/gosrt/compare/v0.14.0...v0.15.0
 [v0.14.0]: https://github.com/datarhei/gosrt/compare/v0.13.0...v0.14.0
 [v0.13.0]: https://github.com/datarhei/gosrt/compare/v0.12.0...v0.13.0
 [v0.12.0]: https://github.com/datarhei/gosrt/compare/v0.11.0...v0.12.0
