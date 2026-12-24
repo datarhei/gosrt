@@ -275,6 +275,19 @@ func newConnRequest(ln *listener, p packet.Packet) *connRequest {
 				return nil
 			}
 
+			// We don't support groups (connection bonding). Reject the request, as a libsrt built with bonding does
+			// without SRTO_GROUPCONNECT. A caller in a group drops the connection if the response has no group.
+			if cif.HasGroup {
+				cif.HandshakeType = packet.HandshakeType(REJ_GROUP)
+				ln.log("handshake:recv:error", func() string { return "groups (connection bonding) are not supported" })
+				p.MarshalCIF(cif)
+				ln.log("handshake:send:dump", func() string { return p.Dump() })
+				ln.log("handshake:send:cif", func() string { return cif.String() })
+				ln.send(p)
+
+				return nil
+			}
+
 			// Negotiate the packet filter.
 			peerFilter := ""
 			if cif.HasFilter {

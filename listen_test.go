@@ -1156,38 +1156,55 @@ func TestListenOversizedDatagram(t *testing.T) {
 }
 
 func TestListenMTUTooSmall(t *testing.T) {
+	for _, mtu := range []uint32{0, MIN_MSS_SIZE - 1} {
+		t.Run(strconv.Itoa(int(mtu)), func(t *testing.T) {
+			require.Equal(t, packet.HandshakeType(REJ_ROGUE), rejectedConclusion(t, &packet.CIFHandshake{
+				Version: 4, ExtensionField: 2, MaxTransmissionUnitSize: mtu,
+			}))
+		})
+	}
+}
+
+func TestListenRejectsGroup(t *testing.T) {
+	// The extension of a libsrt caller that is a member of a broadcast group
+	group := []byte{0, 8, 0, 2, 0x40, 0, 0, 1, 1, 0, 0, 0}
+	require.Equal(t, packet.HandshakeType(REJ_GROUP), rejectedConclusion(t, &packet.CIFHandshake{
+		Version: 5, HasHS: true, IsRequest: true, SRTHS: mtuTestExtension(), MaxTransmissionUnitSize: MAX_MSS_SIZE,
+		HasSID: true, StreamId: "foobar", // libsrt always sets the config flag along with a group, which a stream ID does here
+	}, group...))
+}
+
+// rejectedConclusion passes a conclusion request with additional handshake extensions to a listener. It requires
+// that there's no connection request for the application, and returns the type of the listener's response.
+func rejectedConclusion(t *testing.T, cif *packet.CIFHandshake, extensions ...byte) packet.HandshakeType {
 	ln, err := Listen("srt", "127.0.0.1:6003", DefaultConfig())
 	require.NoError(t, err)
 	defer ln.Close()
 	listener := ln.(*listener)
-	for _, mtu := range []uint32{0, MIN_MSS_SIZE - 1} {
-		t.Run(strconv.Itoa(int(mtu)), func(t *testing.T) {
-			peer, err := net.ListenPacket("udp", "127.0.0.1:0")
-			require.NoError(t, err)
-			defer peer.Close()
-			addr := peer.LocalAddr()
-			p := packet.NewPacket(addr)
-			p.Header().IsControlPacket = true
-			p.Header().ControlType = packet.CTRLTYPE_HANDSHAKE
-			p.MarshalCIF(&packet.CIFHandshake{
-				Version: 4, ExtensionField: 2,
-				InitialPacketSequenceNumber: circular.New(0, packet.MAX_SEQUENCENUMBER),
-				MaxTransmissionUnitSize:     mtu, MaxFlowWindowSize: 25600,
-				HandshakeType: packet.HSTYPE_CONCLUSION, SRTSocketId: 55555,
-				SynCookie: listener.syncookie.Get(addr.String()),
-			})
-			require.Nil(t, newConnRequest(listener, p))
-			require.NoError(t, peer.SetReadDeadline(time.Now().Add(time.Second)))
-			buf := make([]byte, MAX_MSS_SIZE)
-			n, _, err := peer.ReadFrom(buf)
-			require.NoError(t, err)
-			response, err := packet.NewPacketFromData(addr, buf[:n])
-			require.NoError(t, err)
-			cif := &packet.CIFHandshake{}
-			require.NoError(t, response.UnmarshalCIF(cif))
-			require.Equal(t, packet.HandshakeType(REJ_ROGUE), cif.HandshakeType)
-		})
-	}
+	peer, err := net.ListenPacket("udp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer peer.Close()
+	addr := peer.LocalAddr()
+	p := packet.NewPacket(addr)
+	p.Header().IsControlPacket = true
+	p.Header().ControlType = packet.CTRLTYPE_HANDSHAKE
+	cif.InitialPacketSequenceNumber = circular.New(0, packet.MAX_SEQUENCENUMBER)
+	cif.MaxFlowWindowSize = 25600
+	cif.HandshakeType = packet.HSTYPE_CONCLUSION
+	cif.SRTSocketId = 55555
+	cif.SynCookie = listener.syncookie.Get(addr.String())
+	p.MarshalCIF(cif)
+	p.SetData(append(p.Data(), extensions...))
+	require.Nil(t, newConnRequest(listener, p))
+	require.NoError(t, peer.SetReadDeadline(time.Now().Add(time.Second)))
+	buf := make([]byte, MAX_MSS_SIZE)
+	n, _, err := peer.ReadFrom(buf)
+	require.NoError(t, err)
+	response, err := packet.NewPacketFromData(addr, buf[:n])
+	require.NoError(t, err)
+	respcif := &packet.CIFHandshake{}
+	require.NoError(t, response.UnmarshalCIF(respcif))
+	return respcif.HandshakeType
 }
 
 // encryptedRequest listens with listenConfig, dials with dialConfig, and handles the request with the given
