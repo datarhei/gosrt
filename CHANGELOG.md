@@ -39,6 +39,7 @@ Upgrade note: the receive buffer is now bounded, by default to 8192 packets as i
 
 ### Fixed
 
+- With FEC, the payload size is only reduced by the 4 bytes of the FEC header if the FEC packets wouldn't fit into the MSS otherwise, as in libsrt. Before, it was always reduced, e.g. from 1316 to 1312 bytes, such that the packets didn't carry whole MPEG-TS packets anymore.
 - `Write` can be called concurrently, as for a `net.Conn`. Before, concurrent calls raced on the write buffer.
 - After `Write` failed because the write queue was full, the data that hadn't been queued yet was sent with the next `Write`. It's discarded now.
 - The contributed client waits at the end of its input until the SRT target has received and delivered all data, at most 5 seconds, instead of closing the connection right away, which discarded the data of about the last latency. The end of the input isn't reported as an error anymore.
