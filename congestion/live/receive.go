@@ -397,7 +397,7 @@ func (r *receiver) push(pkt packet.Packet, dropped bool) {
 		}
 		r.unlose(pkt)
 		// Retransmissions count as sent in order; original late packets were reordered.
-		r.inserted(pkt.Header().RetransmittedPacketFlag)
+		r.inserted(pkt.Header().RetransmittedPacketFlag, pkt.Header().PacketSequenceNumber)
 
 		return
 	} else {
@@ -425,7 +425,7 @@ func (r *receiver) push(pkt packet.Packet, dropped bool) {
 
 	r.packetList.PushBack(pkt)
 
-	r.inserted(true)
+	r.inserted(true, pkt.Header().PacketSequenceNumber)
 }
 
 // belated counts a packet that arrived too late, and updates the moving average of how late belated packets are, as
@@ -551,9 +551,12 @@ func (r *receiver) periodicNAK(now uint64) []circular.Number {
 			continue
 		}
 
-		// If this packet is not in sequence, we stop here and report that gap.
+		// If this packet is not in sequence, we stop here and report that gap, except for the parts
+		// that are still within the reorder tolerance (fresh losses): those are reported once their
+		// TTL expired. Otherwise the periodic NAK reports every reordered packet that is delayed by
+		// more than the NAK interval (20 ms), and the tolerance has no effect for such reordering.
 		if !p.Header().PacketSequenceNumber.Equals(ackSequenceNumber.Inc()) {
-			list = r.appendMissing(list, ackSequenceNumber.Inc(), p.Header().PacketSequenceNumber.Dec())
+			list = r.appendNotFresh(list, r.appendMissing(nil, ackSequenceNumber.Inc(), p.Header().PacketSequenceNumber.Dec()))
 		}
 
 		ackSequenceNumber = p.Header().PacketSequenceNumber
