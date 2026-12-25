@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `Dial` and `DialWithContext` return a `*RejectionError` if the listener rejects the connection. Its `Reason` is the `RejectionReason` the listener sent, e.g. `REJX_UNAUTHORIZED`. Use `errors.As` to get it. The text of the error is the same as before.
+
 ### Fixed
 
 - With an HSv4 peer (libsrt before v1.3), the sender dropped packets that weren't acknowledged too early, because the latency of the peer was taken as microseconds instead of milliseconds, e.g. after about 1 s instead of 3.5 s with a latency of 2 s. `MsSendTsbPdDelay` in the statistics now also shows the latency that has been agreed on with an HSv4 peer.
