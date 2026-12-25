@@ -100,6 +100,12 @@ type Config struct {
 	// SRTO_LOSSMAXTTL
 	LossMaxTTL uint32
 
+	// Keep the reorder tolerance at LossMaxTTL instead of letting it decay while packets arrive in
+	// order. Not a libsrt option. Useful when packets travel over several paths (link bonding):
+	// long in-order runs over one path are normal there, the tolerance decays between reorder
+	// bursts, and the next burst is NAKed and retransmitted.
+	LossMaxTTLFixed bool
+
 	// Bandwidth limit in bytes/s.
 	// SRTO_MAXBW
 	MaxBW int64
@@ -390,6 +396,10 @@ func (c *Config) UnmarshalQuery(query string) error {
 		}
 	}
 
+	if s := v.Get("lossmaxttlfixed"); len(s) != 0 {
+		c.LossMaxTTLFixed = s == "true" || s == "1"
+	}
+
 	if s := v.Get("lossmaxttl"); len(s) != 0 {
 		if d, err := strconv.ParseUint(s, 10, 32); err == nil {
 			c.LossMaxTTL = uint32(d)
@@ -608,6 +618,10 @@ func (c *Config) MarshalQuery() string {
 
 	if c.LossMaxTTL != defaultConfig.LossMaxTTL {
 		q.Set("lossmaxttl", strconv.FormatInt(int64(c.LossMaxTTL), 10))
+	}
+
+	if c.LossMaxTTLFixed != defaultConfig.LossMaxTTLFixed {
+		q.Set("lossmaxttlfixed", strconv.FormatBool(c.LossMaxTTLFixed))
 	}
 
 	if c.MaxBW != defaultConfig.MaxBW {

@@ -115,7 +115,7 @@ func (r *receiver) unlose(pkt packet.Packet) {
 
 // decreaseReorderTolerance decreases the reorder tolerance and the reorder distance by one. The caller must hold the lock.
 func (r *receiver) decreaseReorderTolerance() {
-	if r.reorderTolerance == 0 {
+	if r.reorderTolerance == 0 || r.fixedTolerance {
 		return
 	}
 
