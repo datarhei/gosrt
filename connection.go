@@ -449,6 +449,7 @@ func newSRTConn(config srtConnConfig) *srtConn {
 		PeriodicNAKInterval:   20_000,
 		ReorderTolerance:      c.config.LossMaxTTL,
 		BufferPackets:         c.recvBufferPackets,
+		FixedReorderTolerance: c.config.LossMaxTTLFixed,
 		OnSendACK:             c.sendACK,
 		OnSendNAK:             c.sendNAK,
 		OnDeliver:             c.deliver,
@@ -1335,6 +1336,7 @@ func (c *srtConn) handleACKACK(p packet.Packet) {
 	c.ackLock.Unlock()
 
 	c.recv.SetNAKInterval(uint64(c.rtt.NAKInterval()))
+	c.recv.SetRTT(uint64(c.rtt.RTT()))
 }
 
 // recalculateRTT recalculates the RTT based on a full ACK exchange

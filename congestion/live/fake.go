@@ -182,6 +182,8 @@ func (r *fakeLiveReceive) Tick(now uint64) {
 	r.lastDeliveredSequenceNumber = r.lastACKSequenceNumber
 }
 
+func (r *fakeLiveReceive) SetRTT(rtt uint64) {}
+
 func (r *fakeLiveReceive) SetNAKInterval(nakInterval uint64) {
 	r.lock.Lock()
 	defer r.lock.Unlock()

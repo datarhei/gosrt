@@ -1091,8 +1091,8 @@ func TestRecvFreshLossRanges(t *testing.T) {
 		return l
 	}
 
-	recv.registerLoss(n(10), n(20))
-	recv.registerLoss(n(30), n(30))
+	recv.registerLoss(n(10), n(20), 0)
+	recv.registerLoss(n(30), n(30), 0)
 
 	// Split
 	require.Equal(t, 30, recv.removeFreshLoss(n(15)))
