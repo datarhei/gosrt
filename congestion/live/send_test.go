@@ -103,6 +103,35 @@ func TestSendRetransmit(t *testing.T) {
 	require.Equal(t, 4, nRetransmit)
 }
 
+func TestSendRetransmitOldestFirst(t *testing.T) {
+	retransmitted := []uint32{}
+	send := mockLiveSend(func(p packet.Packet) {
+		if p.Header().RetransmittedPacketFlag {
+			retransmitted = append(retransmitted, p.Header().PacketSequenceNumber.Val())
+		}
+	})
+
+	addr, _ := net.ResolveIPAddr("ip", "127.0.0.1")
+
+	for i := range 10 {
+		p := packet.NewPacket(addr)
+		p.Header().PktTsbpdTime = uint64(i + 1)
+
+		send.Push(p)
+	}
+
+	send.Tick(10)
+
+	send.NAK([]circular.Number{
+		circular.New(2, packet.MAX_SEQUENCENUMBER),
+		circular.New(2, packet.MAX_SEQUENCENUMBER),
+		circular.New(5, packet.MAX_SEQUENCENUMBER),
+		circular.New(7, packet.MAX_SEQUENCENUMBER),
+	})
+
+	require.Exactly(t, []uint32{2, 5, 6, 7}, retransmitted)
+}
+
 func TestSendDrop(t *testing.T) {
 	send := mockLiveSend(nil)
 

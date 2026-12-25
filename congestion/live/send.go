@@ -364,7 +364,10 @@ func (s *sender) NAK(sequenceNumbers []circular.Number) {
 	s.lock.Lock()
 	defer s.lock.Unlock()
 
-	for e := s.lossList.Back(); e != nil; e = e.Prev() {
+	// The oldest packets go first, as in libsrt. They are the next ones to be
+	// delivered, and once the receiver has a packet that is overdue, it skips
+	// all that are still missing before it.
+	for e := s.lossList.Front(); e != nil; e = e.Next() {
 		p := e.Value.(packet.Packet)
 
 		for i := 0; i < len(sequenceNumbers); i += 2 {
