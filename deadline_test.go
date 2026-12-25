@@ -130,14 +130,16 @@ func TestReadDeadlineChangedWhileReading(t *testing.T) {
 		t.Fatal("Read didn't return after the deadline")
 	}
 
-	// Moving the deadline further away while reading
+	// Moving the deadline further away while reading. The deadline of the first read has already
+	// expired, so the new one has to be set before the next read starts.
+	require.NoError(t, listener.SetReadDeadline(time.Now().Add(100*time.Millisecond)))
+
 	go func() {
 		buf := make([]byte, 2048)
 		_, err := listener.Read(buf)
 		done <- err
 	}()
 
-	require.NoError(t, listener.SetReadDeadline(time.Now().Add(100*time.Millisecond)))
 	start = time.Now()
 	time.Sleep(50 * time.Millisecond)
 	require.NoError(t, listener.SetReadDeadline(time.Now().Add(300*time.Millisecond)))
