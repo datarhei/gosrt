@@ -93,7 +93,8 @@ type connResponse struct {
 //
 //	Dial("srt", "127.0.0.1:3000", DefaultConfig())
 //
-// In case of an error the returned Conn is nil and the error is non-nil.
+// In case of an error the returned Conn is nil and the error is non-nil. If the listener rejects the
+// connection, the error is a *RejectionError with the reason; use errors.As to get it.
 func Dial(network, address string, config Config) (Conn, error) {
 	return DialWithContext(context.Background(), network, address, config)
 }
@@ -107,7 +108,8 @@ func Dial(network, address string, config Config) (Conn, error) {
 //
 //	DialWithContext(context.Background(), "srt", "127.0.0.1:3000", DefaultConfig())
 //
-// In case of an error the returned Conn is nil and the error is non-nil.
+// In case of an error the returned Conn is nil and the error is non-nil. If the listener rejects the
+// connection, the error is a *RejectionError with the reason; use errors.As to get it.
 func DialWithContext(ctx context.Context, network, address string, config Config) (Conn, error) {
 	if ctx == nil {
 		return nil, fmt.Errorf("context must not be nil")
