@@ -14,6 +14,15 @@ import (
 // Unlike libsrt, the ranges of missing packets are maintained further if the tolerance decreased to 0. libsrt
 // leaves them untouched until the tolerance increases again, and then it may send a NAK for packets that already
 // arrived or were dropped in the meantime.
+//
+// Deliberate deviations from libsrt, for packets that travel over several paths (link bonding), where the
+// packets of the slower path arrive as runs of late packets:
+//
+//   - The periodic NAK skips fresh losses, i.e. gaps that are still within the reorder tolerance. libsrt
+//     reports every gap in the loss list there, fresh losses included (checkNAKTimer), so any reordering
+//     by more than the NAK interval is NAKed and the tolerance has no effect for it.
+//   - A late packet ages only the gaps before it, not those after it. In libsrt every packet decreases the
+//     TTL of all fresh losses, so a run of late packets would let the gaps they are still to fill expire.
 
 // freshLoss is a range of missing packets that is reported with a NAK after ttl more packets arrived.
 type freshLoss struct {
@@ -42,9 +51,13 @@ func (r *receiver) registerLoss(from, to circular.Number) {
 	}
 }
 
-// inserted is called after a packet has been added to the buffer. The ranges of missing packets whose TTL
-// expired are reported with a NAK and the TTL of all others is decreased. The caller must hold the lock.
-func (r *receiver) inserted(inOrder bool) {
+// inserted is called after a packet with sequence number seq has been added to the buffer. The ranges of
+// missing packets whose TTL expired are reported with a NAK, and the TTL of the ranges before seq is
+// decreased: the tolerance counts the packets that followed a gap. A late packet doesn't age the gaps
+// after it; with several paths, the packets of the slower path arrive as a run of late packets, and
+// counting them against the gaps they are still to fill would let those expire early.
+// The caller must hold the lock.
+func (r *receiver) inserted(inOrder bool, seq circular.Number) {
 	if len(r.freshLoss) != 0 {
 		list := []circular.Number{}
 
@@ -56,7 +69,9 @@ func (r *receiver) inserted(inOrder bool) {
 		r.freshLoss = append(r.freshLoss[:0], r.freshLoss[i:]...)
 
 		for i := range r.freshLoss {
-			r.freshLoss[i].ttl--
+			if seq.Gt(r.freshLoss[i].to) {
+				r.freshLoss[i].ttl--
+			}
 		}
 
 		if len(list) != 0 {
@@ -124,6 +139,33 @@ func (r *receiver) decreaseReorderTolerance() {
 	if r.statistics.PktReorderDistance > 0 {
 		r.statistics.PktReorderDistance--
 	}
+}
+
+// appendNotFresh appends the ranges of missing (pairs of first, last) to list, minus the ranges of
+// fresh losses, which are reported when their TTL expires. The caller must hold the lock.
+func (r *receiver) appendNotFresh(list, missing []circular.Number) []circular.Number {
+	for i := 0; i+1 < len(missing); i += 2 {
+		first, last := missing[i], missing[i+1]
+		for _, l := range r.freshLoss {
+			if l.to.Lt(first) {
+				continue
+			}
+			if l.from.Gt(last) {
+				break
+			}
+			if l.from.Gt(first) {
+				list = append(list, first, l.from.Dec())
+			}
+			first = l.to.Inc()
+			if first.Gt(last) {
+				break
+			}
+		}
+		if !first.Gt(last) {
+			list = append(list, first, last)
+		}
+	}
+	return list
 }
 
 // removeFreshLoss removes a sequence number from the ranges of missing packets. It returns the TTL
