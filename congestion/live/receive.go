@@ -18,6 +18,7 @@ type ReceiveConfig struct {
 	PeriodicACKInterval   uint64 // microseconds
 	PeriodicNAKInterval   uint64 // microseconds
 	ReorderTolerance      uint32 // packets, max. reorder tolerance (SRTO_LOSSMAXTTL)
+	MinReorderTolerance   uint32 // packets, the tolerance doesn't decay below this value; <= ReorderTolerance
 	BufferPackets         uint32 // packets, size of the receive buffer (SRTO_RCVBUF); zero uses libsrt's default
 	OnSendACK             func(seq circular.Number, light bool)
 	OnSendNAK             func(list []circular.Number)
@@ -55,6 +56,7 @@ type receiver struct {
 	periodicACKInterval uint64 // config
 	periodicNAKInterval uint64 // config
 	maxReorderTolerance uint32 // config, packets
+	minReorderTolerance uint32 // config, packets
 
 	reorderTolerance uint32 // packets, current reorder tolerance
 	freshLoss        []freshLoss
@@ -110,6 +112,7 @@ func NewReceiver(config ReceiveConfig) congestion.Receiver {
 		periodicACKInterval: config.PeriodicACKInterval,
 		periodicNAKInterval: config.PeriodicNAKInterval,
 		maxReorderTolerance: config.ReorderTolerance,
+		minReorderTolerance: config.MinReorderTolerance,
 		reorderTolerance:    config.ReorderTolerance,
 
 		avgPayloadSize: 1456, //  5.1.2. SRT's Default LiveCC Algorithm

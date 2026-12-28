@@ -224,6 +224,10 @@ known options (similar to [srt-live-transmit](https://github.com/Haivision/srt/b
 | `transtype`          | `live`                 | Transmission type. Must be `live`.                                                                                                                                                                   |
 | `tsbpdmode`          | `bool`                 | Enable timestamp-based packet delivery mode.                                                                                                                                                         |
 
+Options of `Config` that aren't libsrt options have no URL parameter, so that SRT URLs stay compatible with libsrt-based tools:
+
+- `LossMinTTL` (packets): min. packet reorder tolerance. The adaptive tolerance (`lossmaxttl`) doesn't decay below this value. It must not be larger than `LossMaxTTL`; `LossMinTTL` = `LossMaxTTL` keeps the tolerance fixed. Useful when packets travel over several paths (link bonding), where long in-order runs over one path are normal and a decayed tolerance would NAK the next reorder burst. Default: 0.
+
 ### Usage
 
 Reading from a SRT sender and play with `ffplay`:
