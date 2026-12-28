@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [v0.16.0] - 2026-12-28
+
+Upgrade notes:
+
+- `PktSendLoss` counts only the packets that the receiver reported as lost, as in libsrt. Packets that the sender drops because they're too late are counted in `PktSendDrop` only. Monitoring that relies on the old meaning has to be adjusted.
+- The sender drops packets that haven't been acknowledged after the same time as libsrt, and `SendDropDelay` is 0 by default. With a latency of 2 s, a packet is dropped after 2.02 s instead of 3.52 s. To keep the old behaviour, set `SendDropDelay` to a quarter of the latency plus 1 s.
+- A caller closes the connection to an HSv4 receiver (libsrt before v1.3) that doesn't send periodic NAK reports.
+- The interface `congestion.Receiver` has a new method `SetRTT`. Own receiver implementations need it.
+
 ### Added
 
 - `Dial` and `DialWithContext` return a `*RejectionError` if the listener rejects the connection. Its `Reason` is the `RejectionReason` the listener sent, e.g. `REJX_UNAUTHORIZED`. Use `errors.As` to get it. The text of the error is the same as before.
@@ -458,7 +467,8 @@ Upgrade notes:
 - Topic-based logging via `NewLogger`.
 - Example client and server in contrib/client and contrib/server.
 
-[Unreleased]: https://github.com/datarhei/gosrt/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/datarhei/gosrt/compare/v0.16.0...HEAD
+[v0.16.0]: https://github.com/datarhei/gosrt/compare/v0.15.0...v0.16.0
 [v0.15.0]: https://github.com/datarhei/gosrt/compare/v0.14.0...v0.15.0
 [v0.14.0]: https://github.com/datarhei/gosrt/compare/v0.13.0...v0.14.0
 [v0.13.0]: https://github.com/datarhei/gosrt/compare/v0.12.0...v0.13.0
