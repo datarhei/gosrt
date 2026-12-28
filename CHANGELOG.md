@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- As with HSv5, a caller requires an HSv4 receiver (libsrt before v1.3) to send periodic NAK reports (`PERIODICNAK`) and closes the connection otherwise. Without them, a packet whose NAK got lost was never retransmitted, because gosrt has no retransmission timeout, which libsrt only uses with such receivers.
 - `PktSendLoss` counts the packets that the receiver reported as lost, as in libsrt. Packets that the sender drops because they're too late are only counted in `PktSendDrop` anymore. Monitoring that relies on the old meaning has to be adjusted.
 - The sender drops packets that haven't been acknowledged after the same time as libsrt: the latency of the peer plus `SendDropDelay`, at least 1 s, plus 20 ms. Before, it was 1.25 times the latency plus `SendDropDelay`, and `SendDropDelay` was 1 s by default. It's 0 now, as in libsrt in live mode. With a latency of 2 s, the sender drops a packet after 2.02 s instead of 3.52 s, and doesn't retransmit packets anymore that the receiver drops anyway. To keep the old behaviour, set `SendDropDelay` to a quarter of the latency plus 1 s.
 

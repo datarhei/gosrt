@@ -170,6 +170,7 @@ func TestHSv4HSResponseChecks(t *testing.T) {
 		err    string
 	}{
 		{"no TSBPDRCV", "", func(cif *packet.CIFHandshakeExtension) { cif.SRTFlags.TSBPDRCV = false }, "TSBPDRCV flag must be set"},
+		{"no PERIODICNAK", "", func(cif *packet.CIFHandshakeExtension) { cif.SRTFlags.PERIODICNAK = false }, "PERIODICNAK flag must be set"},
 	}, hsv4ExtensionCases...)
 
 	for _, tc := range cases {

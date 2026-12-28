@@ -1474,7 +1474,6 @@ func (c *srtConn) handleHSResponse(p packet.Packet) {
 	}
 
 	// TSBPDSND is not relevant from the receiver
-	// PERIODICNAK is the sender's decision, we don't care, but will handle them
 
 	// Check the required SRT flags
 	if !cif.SRTFlags.TSBPDRCV {
@@ -1501,6 +1500,15 @@ func (c *srtConn) handleHSResponse(p packet.Packet) {
 	if !cif.SRTFlags.REXMITFLG {
 		c.log("control:recv:HSRes:error", func() string { return "REXMITFLG flag must be set" })
 		c.close(fmt.Errorf("%w: %s", ErrHandshake, "REXMITFLG flag must be set"))
+
+		return
+	}
+
+	// As with HSv5, the receiver must send periodic NAK reports. A NAK that gets lost is then repeated. libsrt
+	// retransmits unacknowledged packets after a timeout (FASTREXMIT) if the receiver doesn't, which gosrt doesn't.
+	if !cif.SRTFlags.PERIODICNAK {
+		c.log("control:recv:HSRes:error", func() string { return "PERIODICNAK flag must be set" })
+		c.close(fmt.Errorf("%w: %s", ErrHandshake, "PERIODICNAK flag must be set"))
 
 		return
 	}

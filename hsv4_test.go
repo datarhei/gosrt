@@ -96,10 +96,11 @@ func hsv4HSResponse(t *testing.T) packet.Packet {
 	return hsv4Response(t, packet.EXTTYPE_HSRSP, &packet.CIFHandshakeExtension{
 		SRTVersion: 0x010203,
 		SRTFlags: packet.CIFHandshakeExtensionFlags{
-			TSBPDRCV:  true,
-			CRYPT:     true,
-			TLPKTDROP: true,
-			REXMITFLG: true,
+			TSBPDRCV:    true,
+			CRYPT:       true,
+			TLPKTDROP:   true,
+			PERIODICNAK: true,
+			REXMITFLG:   true,
 		},
 		SendTSBPDDelay: 120,
 	})
