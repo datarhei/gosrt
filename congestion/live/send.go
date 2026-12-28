@@ -20,6 +20,11 @@ type SendConfig struct {
 	OverheadBW            int64
 	FlowWindow            uint32 // packets, the flow window from the handshake; zero means unlimited
 	OnDeliver             func(p packet.Packet)
+
+	// OnSendDropRequest is called for a range of packets that the receiver requested (NAK), but that the sender
+	// doesn't have anymore, because they have been acknowledged or dropped as too late. It's called with the
+	// sender's lock held.
+	OnSendDropRequest func(first, last circular.Number)
 }
 
 // sender implements the Sender interface
@@ -63,7 +68,8 @@ type sender struct {
 		pktLossRate float64
 	}
 
-	deliver func(p packet.Packet)
+	deliver       func(p packet.Packet)
+	onDropRequest func(first, last circular.Number)
 }
 
 // NewSender takes a SendConfig and returns a new Sender
@@ -79,7 +85,8 @@ func NewSender(config SendConfig) congestion.Sender {
 		inputBW:        float64(config.InputBW),
 		overheadBW:     float64(config.OverheadBW),
 
-		deliver: config.OnDeliver,
+		deliver:       config.OnDeliver,
+		onDropRequest: config.OnSendDropRequest,
 
 		flowWindow:    int64(config.FlowWindow),
 		maxFlowWindow: int64(config.FlowWindow),
@@ -88,6 +95,10 @@ func NewSender(config SendConfig) congestion.Sender {
 
 	if s.deliver == nil {
 		s.deliver = func(p packet.Packet) {}
+	}
+
+	if s.onDropRequest == nil {
+		s.onDropRequest = func(first, last circular.Number) {}
 	}
 
 	s.maxBW = 128 * 1024 * 1024 // 1 Gbit/s
@@ -357,6 +368,39 @@ func (s *sender) FlowWindow(sequenceNumber circular.Number, packets uint32) {
 	s.flowWindow = int64(packets)
 }
 
+// requestDrops asks the receiver to stop requesting the packets of the NAK that the sender doesn't have anymore,
+// because they have been acknowledged or dropped as too late, as libsrt (CUDT::processCtrlLossReport): it sends a
+// drop request (DROPREQ) for the part of each range before the oldest packet that the sender still holds, which
+// corresponds to libsrt's last ACK, as libsrt moves it past the packets that it drops. It does so for every NAK,
+// such that a lost drop request is repeated with the next NAK. Packets that haven't been sent yet are not
+// requested by a valid NAK and are ignored. The caller must hold the lock.
+func (s *sender) requestDrops(sequenceNumbers []circular.Number) {
+	// The oldest packet that the sender still holds, and the last one that it has sent
+	oldest, lastSent := s.nextSequenceNumber, s.nextSequenceNumber.Dec()
+	if e := s.packetList.Front(); e != nil {
+		oldest = e.Value.(packet.Packet).Header().PacketSequenceNumber
+		lastSent = oldest.Dec()
+	}
+	if e := s.lossList.Front(); e != nil {
+		oldest = e.Value.(packet.Packet).Header().PacketSequenceNumber
+	}
+
+	for i := 0; i+1 < len(sequenceNumbers); i += 2 {
+		first, last := sequenceNumbers[i], sequenceNumbers[i+1]
+
+		if first.Gt(last) || first.Gt(lastSent) || !first.Lt(oldest) {
+			continue
+		}
+
+		if !last.Lt(oldest) {
+			// The rest of the range is retransmitted
+			last = oldest.Dec()
+		}
+
+		s.onDropRequest(first, last)
+	}
+}
+
 func (s *sender) NAK(sequenceNumbers []circular.Number) {
 	if len(sequenceNumbers) == 0 {
 		return
@@ -364,6 +408,8 @@ func (s *sender) NAK(sequenceNumbers []circular.Number) {
 
 	s.lock.Lock()
 	defer s.lock.Unlock()
+
+	s.requestDrops(sequenceNumbers)
 
 	for e := s.lossList.Back(); e != nil; e = e.Prev() {
 		p := e.Value.(packet.Packet)

@@ -300,3 +300,86 @@ func TestSendFlowWindowUnlimited(t *testing.T) {
 	require.Equal(t, uint64(100), send.Stats().PktFlightSize)
 	require.Equal(t, uint64(0), send.Stats().PktFlowWindow)
 }
+
+// dropRequestSend returns a sender that records the drop requests and the retransmissions it sends.
+func dropRequestSend(initial uint32, requests *[][2]uint32, retransmitted *[]uint32) *sender {
+	send := NewSender(SendConfig{
+		InitialSequenceNumber: circular.New(initial, packet.MAX_SEQUENCENUMBER),
+		DropThreshold:         10,
+		OnDeliver: func(p packet.Packet) {
+			if p.Header().RetransmittedPacketFlag {
+				*retransmitted = append(*retransmitted, p.Header().PacketSequenceNumber.Val())
+			}
+		},
+		OnSendDropRequest: func(first, last circular.Number) {
+			*requests = append(*requests, [2]uint32{first.Val(), last.Val()})
+		},
+	})
+
+	return send.(*sender)
+}
+
+func nak(first, last uint32) []circular.Number {
+	return []circular.Number{circular.New(first, packet.MAX_SEQUENCENUMBER), circular.New(last, packet.MAX_SEQUENCENUMBER)}
+}
+
+func TestSendDropRequest(t *testing.T) {
+	// As libsrt, the sender answers a NAK for packets that it doesn't have anymore with a drop request
+	requests, retransmitted := [][2]uint32{}, []uint32{}
+	send := dropRequestSend(0, &requests, &retransmitted)
+
+	addr, _ := net.ResolveIPAddr("ip", "127.0.0.1")
+	for i := range 10 {
+		p := packet.NewPacket(addr)
+		p.Header().PktTsbpdTime = uint64(i + 1)
+		send.Push(p)
+	}
+
+	send.Tick(10)
+	send.ACK(circular.New(5, packet.MAX_SEQUENCENUMBER))
+
+	// Acknowledged packets
+	send.NAK(nak(2, 2))
+	require.Equal(t, [][2]uint32{{2, 2}}, requests)
+	require.Empty(t, retransmitted)
+
+	// A range across the oldest packet that the sender still holds: the rest is retransmitted
+	requests, retransmitted = requests[:0], retransmitted[:0]
+	send.NAK(nak(3, 6))
+	require.Equal(t, [][2]uint32{{3, 4}}, requests)
+	require.ElementsMatch(t, []uint32{5, 6}, retransmitted)
+
+	// Packets that haven't been sent are not requested by a valid NAK
+	requests, retransmitted = requests[:0], retransmitted[:0]
+	send.NAK(nak(12, 12))
+	require.Empty(t, requests)
+	require.Empty(t, retransmitted)
+
+	// Packets that have been dropped as too late
+	send.Tick(100)
+	require.Equal(t, uint64(5), send.Stats().PktDrop)
+
+	send.NAK(nak(7, 8))
+	require.Equal(t, [][2]uint32{{7, 8}}, requests)
+	require.Empty(t, retransmitted)
+}
+
+func TestSendDropRequestWrap(t *testing.T) {
+	// The sequence numbers wrap around after 2 packets
+	requests, retransmitted := [][2]uint32{}, []uint32{}
+	send := dropRequestSend(packet.MAX_SEQUENCENUMBER-1, &requests, &retransmitted)
+
+	addr, _ := net.ResolveIPAddr("ip", "127.0.0.1")
+	for i := range 6 {
+		p := packet.NewPacket(addr)
+		p.Header().PktTsbpdTime = uint64(i + 1)
+		send.Push(p)
+	}
+
+	send.Tick(10)
+	send.ACK(circular.New(1, packet.MAX_SEQUENCENUMBER))
+
+	send.NAK(nak(packet.MAX_SEQUENCENUMBER, 2))
+	require.Equal(t, [][2]uint32{{packet.MAX_SEQUENCENUMBER, 0}}, requests)
+	require.ElementsMatch(t, []uint32{1, 2}, retransmitted)
+}

@@ -475,6 +475,7 @@ func newSRTConn(config srtConnConfig) *srtConn {
 		OverheadBW:            c.config.OverheadBW,
 		FlowWindow:            config.peerFlowWindow,
 		OnDeliver:             c.pop,
+		OnSendDropRequest:     c.sendDropRequest,
 	})
 
 	c.ctx, c.cancelCtx = context.WithCancel(context.Background())
@@ -1728,6 +1729,36 @@ func (c *srtConn) sendNAK(list []circular.Number) {
 	c.statisticsLock.Lock()
 	c.statistics.pktSentNAK++
 	c.statisticsLock.Unlock()
+
+	c.pop(p)
+}
+
+// sendDropRequest tells the peer to stop requesting the packets from first to last, because the sender doesn't have
+// them anymore (3.2.9. Message Drop Request). As libsrt, without the message number, which isn't known: 0. It's
+// called by the sender with its lock held.
+func (c *srtConn) sendDropRequest(first, last circular.Number) {
+	p := packet.NewPacket(c.remoteAddr)
+
+	p.Header().IsControlPacket = true
+
+	p.Header().ControlType = packet.CRTLTYPE_DROPREQ
+	p.Header().TypeSpecific = 0 // the message number
+	p.Header().Timestamp = c.getTimestampForPacket()
+
+	cif := packet.CIFDropReq{
+		FirstPacketSequenceNumber: first,
+		LastPacketSequenceNumber:  last,
+	}
+
+	// An invalid range would be sent without a payload
+	if err := p.MarshalCIF(&cif); err != nil {
+		c.log("control:send:DROPREQ:error", func() string { return fmt.Sprintf("invalid DROPREQ: %s", err) })
+		p.Decommission()
+		return
+	}
+
+	c.log("control:send:DROPREQ:dump", func() string { return p.Dump() })
+	c.log("control:send:DROPREQ:cif", func() string { return cif.String() })
 
 	c.pop(p)
 }

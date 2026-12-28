@@ -61,22 +61,22 @@ func setSocketBuffer(requested int, get func() (int, error), set func(int) error
 // SRTO_UDP_RCVBUF and SRTO_UDP_SNDBUF, and logs the results. The receive buffer defaults to the size of the
 // receive buffer, because the OS default (e.g. 208 KiB on Linux) overflows with bursts while the reader is busy.
 // The send buffer keeps the OS default, unless it's configured. The config must be valid.
-func setSocketBuffers(pc *net.UDPConn, config Config, log func(message string)) {
+func setSocketBuffers(pc *net.UDPConn, config Config, logMessage func(message string)) {
 	raw, err := pc.SyscallConn()
 	if err != nil {
-		log(fmt.Sprintf("can't set the UDP socket buffers: %s", err))
+		logMessage(fmt.Sprintf("can't set the UDP socket buffers: %s", err))
 		return
 	}
 
 	r := setSocketBuffer(config.udpReceiveBufferSize(),
 		func() (int, error) { return socketBufferSize(raw, true) },
 		pc.SetReadBuffer)
-	log("UDP receive buffer: " + r.String())
+	logMessage("UDP receive buffer: " + r.String())
 
 	if config.UDPSendBufferSize != 0 {
 		r := setSocketBuffer(int(config.UDPSendBufferSize),
 			func() (int, error) { return socketBufferSize(raw, false) },
 			pc.SetWriteBuffer)
-		log("UDP send buffer: " + r.String())
+		logMessage("UDP send buffer: " + r.String())
 	}
 }

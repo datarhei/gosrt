@@ -600,6 +600,9 @@ control:recv:shutdown:dump
 control:send:ACK:cif
 control:send:ACK:dump
 control:send:ACKACK:dump
+control:send:DROPREQ:cif
+control:send:DROPREQ:dump
+control:send:DROPREQ:error
 control:send:HSReq:cif
 control:send:HSReq:dump
 control:send:keepalive:dump
