@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- A listener rejects a caller that is a member of a group (connection bonding) with `REJ_GROUP`, as a libsrt built with bonding does without `SRTO_GROUPCONNECT`. Before, the request was passed to the application and could be accepted, but the caller dropped the connection right after the response (#200).
 - As with HSv5, a caller requires an HSv4 receiver (libsrt before v1.3) to send periodic NAK reports (`PERIODICNAK`) and closes the connection otherwise. Without them, a packet whose NAK got lost was never retransmitted, because gosrt has no retransmission timeout, which libsrt only uses with such receivers.
 - `PktSendLoss` counts the packets that the receiver reported as lost, as in libsrt. Packets that the sender drops because they're too late are only counted in `PktSendDrop` anymore. Monitoring that relies on the old meaning has to be adjusted.
 - The sender drops packets that haven't been acknowledged after the same time as libsrt: the latency of the peer plus `SendDropDelay`, at least 1 s, plus 20 ms. Before, it was 1.25 times the latency plus `SendDropDelay`, and `SendDropDelay` was 1 s by default. It's 0 now, as in libsrt in live mode. With a latency of 2 s, the sender drops a packet after 2.02 s instead of 3.52 s, and doesn't retransmit packets anymore that the receiver drops anyway. To keep the old behaviour, set `SendDropDelay` to a quarter of the latency plus 1 s.
@@ -61,7 +62,6 @@ Upgrade notes:
 - `PktFlowWindow` in the statistics is the flow window the peer grants instead of `FC`, and `PktFlightSize` is the number of packets that have been sent but not acknowledged yet, instead of the number of packets that haven't been sent yet.
 - `SendBufferSize` (`sndbuf`) has no effect, which is documented now. It's accepted for compatibility with libsrt, the sender's buffer is bounded by time.
 - Drop requests (DROPREQ) only take the part of their range into account that is within the receive buffer, as in libsrt. Before, a request that reached more than `FC` packets past the ACK point was ignored completely.
-- A listener rejects a caller that is a member of a group (connection bonding) with `REJ_GROUP`, as a libsrt built with bonding does without `SRTO_GROUPCONNECT`. Before, the request was passed to the application and could be accepted, but the caller dropped the connection right after the response (#200).
 
 ### Removed
 
