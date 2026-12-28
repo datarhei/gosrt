@@ -19,6 +19,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- On encrypted connections, a packet that was lost before a key switch and retransmitted after it was marked with the new key, although it was encrypted with the old one. The receiver decrypted it with the wrong key and delivered garbage. As in libsrt, a retransmission keeps the key it was encrypted with (#189).
+- Retransmissions counted towards `KMRefreshRate` and `KMPreAnnounce`, so with many retransmissions the keys were switched earlier than configured. As in libsrt, only new packets count (#189).
 - With an HSv4 peer (libsrt before v1.3), the sender dropped packets that weren't acknowledged too early, because the latency of the peer was taken as microseconds instead of milliseconds, e.g. after about 1 s instead of 3.5 s with a latency of 2 s. `MsSendTsbPdDelay` in the statistics now also shows the latency that has been agreed on with an HSv4 peer.
 - Errors in an HSv4 handshake extension request were logged on `control:recv:HSRes:error`, and a STREAM flag in a response on `control:recv:HSReq:error`. They are logged on the topic of the message now.
 - A key material response with the error 5 (`SRT_KM_S_BADCRYPTOMODE`), which libsrt with AES-GCM sends since v1.5.2, failed to parse, so the dial timed out. The dial now fails with an error that wraps `ErrKeyMaterial` ("the peer uses another cipher mode").

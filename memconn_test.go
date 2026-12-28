@@ -17,6 +17,7 @@ type memLink struct {
 	client atomic.Pointer[srtConn]
 	server atomic.Pointer[srtConn]
 	cut    atomic.Bool
+	drop   atomic.Pointer[func(p packet.Packet) bool]
 }
 
 // Cut drops all packets in both directions from now on, as if the peers can't reach each other anymore.
@@ -24,9 +25,18 @@ func (l *memLink) Cut() {
 	l.cut.Store(true)
 }
 
+// Drop drops the packets for which drop returns true, from now on. It's called with the packets of both directions,
+// by the goroutines that send them.
+func (l *memLink) Drop(drop func(p packet.Packet) bool) {
+	l.drop.Store(&drop)
+}
+
 // sendTo returns an onSend function that delivers the packets, coming from addr, to the connection that to returns.
 func (l *memLink) sendTo(to func() *srtConn, addr net.Addr) func(p packet.Packet) {
 	return func(p packet.Packet) {
+		drop := l.drop.Load()
+		dropped := drop != nil && (*drop)(p)
+
 		var data bytes.Buffer
 		err := p.Marshal(&data)
 
@@ -35,7 +45,7 @@ func (l *memLink) sendTo(to func() *srtConn, addr net.Addr) func(p packet.Packet
 			p.Decommission()
 		}
 
-		if err != nil || l.cut.Load() {
+		if err != nil || dropped || l.cut.Load() {
 			return
 		}
 
