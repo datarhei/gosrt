@@ -98,6 +98,8 @@ type SendStats struct {
 	PktUnique  uint64
 	ByteUnique uint64
 
+	// The total number of DATA packets that the receiver reported as lost (NAK), as in libsrt. Packets that the
+	// sender drops because they're too late are counted in PktDrop only.
 	PktLoss  uint64
 	ByteLoss uint64
 
@@ -106,8 +108,14 @@ type SendStats struct {
 
 	UsSndDuration uint64 // microseconds
 
+	// The total number of DATA packets that the sender dropped because they're too late, as in libsrt
 	PktDrop  uint64
 	ByteDrop uint64
+
+	// The total number of DATA packets that the sender dropped because they're too late, without having sent them,
+	// because the flow window held them back: the receiver had no room for them. They are included in PktDrop.
+	PktDropUnsent  uint64
+	ByteDropUnsent uint64
 
 	// instantaneous
 	PktBuf  uint64

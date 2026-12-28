@@ -124,6 +124,46 @@ func TestSendDrop(t *testing.T) {
 	require.Equal(t, 0, send.lossList.Len())
 }
 
+func TestSendLossAndDropCounting(t *testing.T) {
+	// As in libsrt, a loss is counted when the receiver reports it (NAK), and a packet that is too late is counted
+	// as dropped, not as lost
+	send := mockLiveSend(nil)
+
+	addr, _ := net.ResolveIPAddr("ip", "127.0.0.1")
+
+	for i := range 3 {
+		p := packet.NewPacket(addr)
+		p.Header().PktTsbpdTime = uint64(i + 1)
+		p.SetData(make([]byte, 100))
+
+		send.Push(p)
+	}
+
+	send.Tick(5)
+
+	// The receiver reports packet 1 as lost
+	send.NAK([]circular.Number{
+		circular.New(1, packet.MAX_SEQUENCENUMBER),
+		circular.New(1, packet.MAX_SEQUENCENUMBER),
+	})
+
+	stats := send.Stats()
+	require.Equal(t, uint64(1), stats.PktLoss)
+	require.Equal(t, uint64(100), stats.ByteLoss)
+	require.Equal(t, uint64(1), stats.PktRetrans)
+	require.Equal(t, uint64(0), stats.PktDrop)
+
+	// None of them is acknowledged in time
+	send.Tick(20)
+
+	stats = send.Stats()
+	require.Equal(t, uint64(3), stats.PktDrop)
+	require.Equal(t, uint64(300), stats.ByteDrop)
+	require.Equal(t, uint64(0), stats.PktDropUnsent) // they all have been sent
+	require.Equal(t, uint64(1), stats.PktLoss)
+	require.Equal(t, uint64(100), stats.ByteLoss)
+}
+
 func TestSendFlush(t *testing.T) {
 	send := mockLiveSend(nil)
 
@@ -241,6 +281,8 @@ func TestSendFlowWindowDropsTooLate(t *testing.T) {
 
 	stats := send.Stats()
 	require.Equal(t, uint64(3), stats.PktDrop)
+	require.Equal(t, uint64(2), stats.PktDropUnsent) // the packets that have been held back
+	require.Equal(t, uint64(0), stats.PktLoss)
 	require.Equal(t, uint64(0), stats.PktBuf)
 	require.Equal(t, uint64(0), stats.ByteBuf)
 	require.Equal(t, 0, send.packetList.Len())

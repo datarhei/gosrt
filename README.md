@@ -505,6 +505,7 @@ The same in an SRT URL: `srt://127.0.0.1:6000?latency=2000&rcvbuf=17664000`.
 A receive buffer that is too small shows in the statistics of the connection:
 
 - `Accumulated.PktRecvBufferFull` counts the packets that didn't fit into the receive buffer. They are also counted in `Accumulated.PktRecvDrop`.
+- On the sender, `Accumulated.PktSendDropUnsent` counts the packets that were dropped because they were too late without having been sent, because the receiver had no room for them. They are also counted in `Accumulated.PktSendDrop`.
 - `Instantaneous.PktRecvBuf` is the number of packets in the receive buffer, `Instantaneous.PktRecvBufSize` its capacity, and `Instantaneous.ByteAvailRecvBuf` the available space in bytes (available packets times the MSS, as in libsrt).
 
 The first packet that doesn't fit is also logged on the topic `data:recv:bufferfull`, later ones at most every 10 seconds (see [Logging](#logging)).

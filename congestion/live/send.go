@@ -245,6 +245,8 @@ func (s *sender) Tick(now uint64) {
 
 		s.statistics.PktDrop++
 		s.statistics.ByteDrop += p.Len()
+		s.statistics.PktDropUnsent++
+		s.statistics.ByteDropUnsent += p.Len()
 
 		s.statistics.PktBuf--
 		s.statistics.ByteBuf -= p.Len()
@@ -260,11 +262,10 @@ func (s *sender) Tick(now uint64) {
 		p := e.Value.(packet.Packet)
 
 		if p.Header().PktTsbpdTime+s.dropThreshold <= now {
-			// Dropped packet because too old
+			// Dropped packet because too old. As in libsrt, it's counted as dropped, not as lost: a loss is
+			// counted when the receiver reports it.
 			s.statistics.PktDrop++
-			s.statistics.PktLoss++
 			s.statistics.ByteDrop += p.Len()
-			s.statistics.ByteLoss += p.Len()
 
 			removeList = append(removeList, e)
 		}
