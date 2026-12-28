@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Accept a handshake extension message (HSREQ, HSRSP) that is longer than 12 bytes, as libsrt does. The development version of libsrt 1.6 appends its instance ID, and connections to and from it failed.
+
 ## [v0.16.0] - 2026-12-28
 
 Upgrade notes:

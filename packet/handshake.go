@@ -157,8 +157,8 @@ func (c *CIFHandshake) Unmarshal(data []byte) error {
 		pivot = pivot[4:]
 
 		if extensionType == EXTTYPE_HSREQ || extensionType == EXTTYPE_HSRSP {
-			// 3.2.1.1.  Handshake Extension Message
-			if extensionLength != 12 || len(pivot) < extensionLength {
+			// 3.2.1.1.  Handshake Extension Message. As libsrt does, accept a longer one: libsrt 1.6 appends its instance ID.
+			if extensionLength < 12 || len(pivot) < extensionLength {
 				return fmt.Errorf("invalid extension length of %d bytes (%s)", extensionLength, extensionType.String())
 			}
 

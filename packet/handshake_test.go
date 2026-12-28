@@ -225,6 +225,19 @@ func TestHandshakeV5UnsupportedExtension(t *testing.T) {
 	require.Equal(t, cif, cif2)
 }
 
+func TestHandshakeV5LongerExtensionMessage(t *testing.T) {
+	// The handshake extension message has 8 more bytes (1122334455667788), as from libsrt 1.6. The stream ID follows.
+	data, err := hex.DecodeString("00000005000000050000002a000005dc00000064ffffffff00274921001234560100007f00000000000000000000000000020005000106000000003f0064006411223344556677880005000576696c2f74732f656d6165726f6f662e00726162")
+	require.NoError(t, err)
+
+	cif := &CIFHandshake{}
+
+	require.NoError(t, cif.Unmarshal(data))
+	require.Equal(t, uint32(0x010600), cif.SRTHS.SRTVersion)
+	require.Equal(t, uint16(100), cif.SRTHS.SendTSBPDDelay)
+	require.Equal(t, "/live/stream.foobar", cif.StreamId)
+}
+
 func TestHandshakeString(t *testing.T) {
 	ip := srtnet.IP{}
 	ip.Parse("127.0.0.1")
