@@ -100,3 +100,36 @@ func TestFreshLossWithoutDeadlineWaitsForTolerance(t *testing.T) {
 	require.Empty(t, naks)
 	require.Len(t, r.freshLoss, 1)
 }
+
+func TestFreshLossReportedThroughTick(t *testing.T) {
+	r := reorderDropReceiver(0, 50)
+	r.minReorderTolerance = 50
+	r.SetRTT(40_000) // + margin = 60 ms for a retransmission
+
+	type nak struct {
+		now  uint64
+		list []uint32
+	}
+	var naks []nak
+	now := uint64(0)
+	r.sendNAK = func(numbers []circular.Number) { naks = append(naks, nak{now, nakValues(numbers)}) }
+
+	// One packet every 20 ms, arriving when it's sent, 1 s before it's due; packet 1 is lost. The tolerance
+	// (50 packets) would report the gap after 1 s, too late for a retransmission. Tick runs every 10 ms.
+	next := uint32(0)
+	for ; now <= 1_000_000; now += 10_000 {
+		for ; slowTsbpd(next)-1_000_000 <= now; next++ {
+			if next != 1 {
+				pushSlow(r, next)
+			}
+		}
+		r.Tick(now)
+		if len(naks) != 0 {
+			break
+		}
+	}
+
+	require.NotEmpty(t, naks)
+	require.Equal(t, nak{1_000_000 - 60_000, []uint32{1, 1}}, naks[0], "reported by Tick 60 ms before packet 0 is due")
+	require.Less(t, next, uint32(52), "before the tolerance expired")
+}

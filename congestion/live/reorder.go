@@ -15,14 +15,18 @@ import (
 // leaves them untouched until the tolerance increases again, and then it may send a NAK for packets that already
 // arrived or were dropped in the meantime.
 //
-// Deliberate deviations from libsrt, for packets that travel over several paths (link bonding), where the
-// packets of the slower path arrive as runs of late packets:
+// Deliberate deviations from libsrt. The first two are for packets that travel over several paths (link
+// bonding), where the packets of the slower path arrive as runs of late packets:
 //
 //   - The periodic NAK skips fresh losses, i.e. gaps that are still within the reorder tolerance. libsrt
 //     reports every gap in the loss list there, fresh losses included (checkNAKTimer), so any reordering
 //     by more than the NAK interval is NAKed and the tolerance has no effect for it.
 //   - A late packet ages only the gaps before it, not those after it. In libsrt every packet decreases the
 //     TTL of all fresh losses, so a run of late packets would let the gaps they are still to fill expire.
+//   - The deadline check: a fresh loss is also reported once a retransmission requested any later wouldn't
+//     arrive before the missing packets are due (smoothed RTT plus a margin before the PktTsbpdTime of the
+//     packet before the gap), even if its TTL isn't used up. The tolerance counts packets, so at a low packet
+//     rate it can take longer than the latency. libsrt has no such check. See expireFreshLoss.
 
 // freshLoss is a range of missing packets that is reported with a NAK after ttl more packets arrived, or
 // earlier if a retransmission requested later wouldn't arrive before deadline.
