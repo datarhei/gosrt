@@ -22,6 +22,16 @@ import (
 // been voluntarily closed.
 var ErrClientClosed = errors.New("srt: client closed")
 
+// RejectionError is returned by Dial when the listener rejects the connection.
+type RejectionError struct {
+	Reason RejectionReason
+}
+
+// Error returns the rejection with its reason as a number, e.g. "connection rejected: REJECT (1002)".
+func (e *RejectionError) Error() string {
+	return "connection rejected: " + packet.HandshakeType(e.Reason).String()
+}
+
 // dialer implements the Conn interface
 type dialer struct {
 	version uint32
@@ -717,7 +727,7 @@ func (dl *dialer) handleHandshake(p packet.Packet) {
 		var err error
 
 		if cif.HandshakeType.IsRejection() {
-			err = fmt.Errorf("connection rejected: %s", cif.HandshakeType.String())
+			err = &RejectionError{Reason: RejectionReason(cif.HandshakeType)}
 		} else {
 			err = fmt.Errorf("unsupported handshake: %s", cif.HandshakeType.String())
 		}

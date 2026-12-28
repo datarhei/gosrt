@@ -47,6 +47,51 @@ func TestDialReject(t *testing.T) {
 	ln.Close()
 }
 
+func TestDialRejectionError(t *testing.T) {
+	tests := []struct {
+		name   string
+		reason RejectionReason
+		err    string
+	}{
+		{
+			name:   "rejection reason",
+			reason: REJ_PEER,
+			err:    "connection rejected: REJECT (1002)",
+		},
+		{
+			name:   "extended rejection reason",
+			reason: REJX_UNAUTHORIZED,
+			err:    "connection rejected: REJECT (1401)",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ln, err := Listen("srt", "127.0.0.1:6003", DefaultConfig())
+			require.NoError(t, err)
+			defer ln.Close()
+
+			go func() {
+				req, err := ln.Accept2()
+				if err != nil {
+					// Without a rejection, the dial times out with another error
+					return
+				}
+
+				req.Reject(tc.reason)
+			}()
+
+			conn, err := Dial("srt", "127.0.0.1:6003", DefaultConfig())
+			require.EqualError(t, err, tc.err)
+			require.Nil(t, conn)
+
+			var rejection *RejectionError
+			require.ErrorAs(t, err, &rejection)
+			require.Equal(t, tc.reason, rejection.Reason)
+		})
+	}
+}
+
 func TestDialOK(t *testing.T) {
 	ln, err := Listen("srt", "127.0.0.1:6003", DefaultConfig())
 	require.NoError(t, err)

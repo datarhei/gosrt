@@ -2,6 +2,7 @@ package srt
 
 import (
 	"context"
+	"errors"
 	"net"
 	"testing"
 
@@ -45,6 +46,7 @@ func TestDialHandshakeResponses(t *testing.T) {
 		induction  func(cif *packet.CIFHandshake)
 		conclusion func(cif *packet.CIFHandshake)
 		err        string
+		rejection  RejectionReason // 0 if the error isn't a rejection
 	}{
 		{
 			name:      "unsupported handshake version",
@@ -60,6 +62,7 @@ func TestDialHandshakeResponses(t *testing.T) {
 			name:      "rejection",
 			induction: func(cif *packet.CIFHandshake) { cif.HandshakeType = packet.HandshakeType(REJ_RESOURCE) },
 			err:       "connection rejected: REJECT (1003)",
+			rejection: REJ_RESOURCE,
 		},
 		{
 			name:      "unsupported handshake type",
@@ -135,6 +138,14 @@ func TestDialHandshakeResponses(t *testing.T) {
 			}
 
 			require.ErrorContains(t, err, tc.err)
+
+			var rejection *RejectionError
+			if tc.rejection == 0 {
+				require.False(t, errors.As(err, &rejection), "unexpected rejection")
+			} else {
+				require.ErrorAs(t, err, &rejection)
+				require.Equal(t, tc.rejection, rejection.Reason)
+			}
 		})
 	}
 }
