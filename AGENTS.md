@@ -71,7 +71,7 @@ Bugs that exist on `main` and are not fixed yet:
 - Dialer: the induction handshake is never retransmitted.
 - `handleKeepAlive` echoes every KEEPALIVE back, which would ping-pong between two peers that both echo.
 - `handleACKACK` prunes old ACK numbers with a plain `<`, which isn't wrap-aware.
-- The live sender retransmits NAKed packets in reverse order, and the message number is always 1.
+- The live sender's message number is always 1.
 - `Write` returns `io.EOF` when the write queue is full (after part of the data was queued) and for a zero-length write. `ReadPacket` returns `io.EOF` for a packet that arrives out of order, although the connection is still open.
 
 ## Before 1.0
