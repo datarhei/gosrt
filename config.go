@@ -170,7 +170,10 @@ type Config struct {
 	// SRTO_SNDBUF
 	SendBufferSize uint32
 
-	// Sender's delay before dropping packets.
+	// Extra delay before the sender drops packets that haven't been acknowledged, because they are too late. As in
+	// libsrt, the sender drops a packet after the latency of the peer plus this delay, at least after 1 second, plus
+	// 20 ms. A longer delay makes it more likely that packets are retransmitted uselessly, because the receiver
+	// drops them anyway. Default 0, as in libsrt in live mode. It must not be negative.
 	// SRTO_SNDDROPDELAY
 	SendDropDelay time.Duration
 
@@ -255,7 +258,7 @@ var defaultConfig Config = Config{
 	ReceiverBufferSize:    0,
 	ReceiverLatency:       120 * time.Millisecond,
 	SendBufferSize:        0,
-	SendDropDelay:         1 * time.Second,
+	SendDropDelay:         0,
 	StreamId:              "",
 	TooLatePacketDrop:     true,
 	TransmissionType:      "live",

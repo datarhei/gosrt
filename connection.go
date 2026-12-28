@@ -1536,11 +1536,13 @@ func (c *srtConn) handleHSResponse(p packet.Packet) {
 }
 
 // sendDropThreshold returns after how long the sender drops a packet that hasn't been acknowledged, in microseconds,
-// for the latency of the peer as receiver, in microseconds (4.6.  Too-Late Packet Drop): 125% of the latency plus
-// SendDropDelay, at least 1 second, and 20 ms for the reaction time of the peers.
+// for the latency of the peer as receiver, in microseconds (4.6.  Too-Late Packet Drop). As in libsrt's
+// CUDT::sndDropTooLate: the latency plus SendDropDelay, at least 1 second, plus 20 ms (twice the ACK interval) for
+// the reaction time of the peers. The RFC draft recommends 1.25 times the latency, libsrt doesn't do that: the
+// receiver drops a packet after the latency anyway, and retransmitting it later only costs bandwidth.
 // https://github.com/Haivision/srt/blob/master/docs/API/API-socket-options.md#SRTO_SNDDROPDELAY
 func (c *srtConn) sendDropThreshold(peerTsbpdDelay uint64) uint64 {
-	threshold := max(uint64(float64(peerTsbpdDelay)*1.25)+uint64(c.config.SendDropDelay.Microseconds()), uint64(time.Second.Microseconds()))
+	threshold := max(peerTsbpdDelay+uint64(c.config.SendDropDelay.Microseconds()), uint64(time.Second.Microseconds()))
 
 	return threshold + 20_000
 }

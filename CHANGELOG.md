@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- The sender drops packets that haven't been acknowledged after the same time as libsrt: the latency of the peer plus `SendDropDelay`, at least 1 s, plus 20 ms. Before, it was 1.25 times the latency plus `SendDropDelay`, and `SendDropDelay` was 1 s by default. It's 0 now, as in libsrt in live mode. With a latency of 2 s, the sender drops a packet after 2.02 s instead of 3.52 s, and doesn't retransmit packets anymore that the receiver drops anyway. To keep the old behaviour, set `SendDropDelay` to a quarter of the latency plus 1 s.
+
 ### Fixed
 
 - With an HSv4 peer (libsrt before v1.3), the sender dropped packets that weren't acknowledged too early, because the latency of the peer was taken as microseconds instead of milliseconds, e.g. after about 1 s instead of 3.5 s with a latency of 2 s. `MsSendTsbPdDelay` in the statistics now also shows the latency that has been agreed on with an HSv4 peer.

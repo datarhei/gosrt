@@ -312,8 +312,8 @@ func TestHSv4DropThreshold(t *testing.T) {
 		synctest.Wait()
 		require.NoError(t, c.CloseReason())
 
-		// As for HSv5: 125% of the latency, plus SendDropDelay (1 s), plus 20 ms, in microseconds
-		require.Equal(t, uint64(2_500_000+1_000_000+20_000), c.dropThreshold)
+		// As for HSv5 and in libsrt: the latency plus SendDropDelay (0), at least 1 s, plus 20 ms, in microseconds
+		require.Equal(t, uint64(2_000_000+20_000), c.dropThreshold)
 
 		stats := Statistics{}
 		c.Stats(&stats)
