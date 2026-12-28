@@ -100,6 +100,13 @@ type Config struct {
 	// SRTO_LOSSMAXTTL
 	LossMaxTTL uint32
 
+	// Min. packet reorder tolerance: the adaptive tolerance doesn't decay below this value. Must not
+	// be larger than LossMaxTTL; LossMinTTL = LossMaxTTL keeps the tolerance fixed. Not a libsrt option,
+	// therefore there's no URL parameter for it. Useful when packets travel over several paths (link
+	// bonding): long in-order runs over one path are normal there, the tolerance decays between reorder
+	// bursts, and the next burst is NAKed and retransmitted. Default: 0.
+	LossMinTTL uint32
+
 	// Bandwidth limit in bytes/s.
 	// SRTO_MAXBW
 	MaxBW int64
@@ -243,6 +250,7 @@ var defaultConfig Config = Config{
 	KMRefreshRate:         1 << 24,
 	Latency:               -1,
 	LossMaxTTL:            0,
+	LossMinTTL:            0,
 	MaxBW:                 -1,
 	MessageAPI:            false,
 	MinVersion:            SRT_VERSION,
@@ -753,6 +761,10 @@ func (c *Config) Validate() error {
 	if c.Latency >= 0 {
 		c.PeerLatency = c.Latency
 		c.ReceiverLatency = c.Latency
+	}
+
+	if c.LossMinTTL > c.LossMaxTTL {
+		return fmt.Errorf("config: LossMinTTL must not be larger than LossMaxTTL")
 	}
 
 	if c.MinVersion != SRT_VERSION {

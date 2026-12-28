@@ -160,3 +160,20 @@ func TestValidateLatency(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateLossMinTTL(t *testing.T) {
+	config := DefaultConfig()
+	config.LossMaxTTL = 10
+	config.LossMinTTL = 10
+	require.NoError(t, config.Validate())
+
+	config.LossMinTTL = 11
+	require.ErrorContains(t, config.Validate(), "LossMinTTL")
+}
+
+func TestLossMinTTLNotInURL(t *testing.T) {
+	config := DefaultConfig()
+	config.LossMaxTTL = 10
+	config.LossMinTTL = 5
+	require.NotContains(t, config.MarshalQuery(), "lossminttl")
+}

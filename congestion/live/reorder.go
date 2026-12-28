@@ -9,7 +9,7 @@ import (
 // A gap in the sequence numbers is not reported with an immediate NAK, but only after the reorder tolerance
 // number of packets arrived and the gap is still not filled. The reorder tolerance starts with the max. value
 // (LossMaxTTL). It is increased up to that value if an original packet arrives out of order, and it is decreased
-// as long as packets arrive in order.
+// as long as packets arrive in order, but not below the min. value (LossMinTTL, not a libsrt option).
 //
 // Unlike libsrt, the ranges of missing packets are maintained further if the tolerance decreased to 0. libsrt
 // leaves them untouched until the tolerance increases again, and then it may send a NAK for packets that already
@@ -128,9 +128,10 @@ func (r *receiver) unlose(pkt packet.Packet) {
 	}
 }
 
-// decreaseReorderTolerance decreases the reorder tolerance and the reorder distance by one. The caller must hold the lock.
+// decreaseReorderTolerance decreases the reorder tolerance and the reorder distance by one, unless the tolerance
+// is at its min. value (LossMinTTL). The caller must hold the lock.
 func (r *receiver) decreaseReorderTolerance() {
-	if r.reorderTolerance == 0 {
+	if r.reorderTolerance <= r.minReorderTolerance {
 		return
 	}
 

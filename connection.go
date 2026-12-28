@@ -448,6 +448,7 @@ func newSRTConn(config srtConnConfig) *srtConn {
 		PeriodicACKInterval:   10_000,
 		PeriodicNAKInterval:   20_000,
 		ReorderTolerance:      c.config.LossMaxTTL,
+		MinReorderTolerance:   c.config.LossMinTTL,
 		BufferPackets:         c.recvBufferPackets,
 		OnSendACK:             c.sendACK,
 		OnSendNAK:             c.sendNAK,

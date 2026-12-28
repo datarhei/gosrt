@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `Dial` and `DialWithContext` return a `*RejectionError` if the listener rejects the connection. Its `Reason` is the `RejectionReason` the listener sent, e.g. `REJX_UNAUTHORIZED`. Use `errors.As` to get it. The text of the error is the same as before.
 - The sender answers a NAK for packets that it doesn't have anymore, because they have been acknowledged or dropped as too late, with a drop request (DROPREQ), as libsrt, such that the receiver stops requesting them. It's logged on the topics `control:send:DROPREQ:dump` and `control:send:DROPREQ:cif`.
 - `PktSendDropUnsent` and `ByteSendDropUnsent` in the statistics count the packets that the sender dropped because they were too late without having sent them, because the flow window held them back: the receiver had no room for them. They are included in `PktSendDrop`.
+- `Config.LossMinTTL`, a min. packet reorder tolerance: the adaptive tolerance doesn't decay below it. `LossMinTTL` = `LossMaxTTL` keeps the tolerance fixed, a value in between lets it decay to a floor. `Config.Validate` requires `LossMinTTL` <= `LossMaxTTL`. It's not a libsrt option, so it can only be set in the config, not in an SRT URL (#198).
 
 ### Changed
 
