@@ -112,6 +112,36 @@ func ParseConfig(filterStr string) (Config, error) {
 	return cfg, nil
 }
 
+// CheckLocal checks a local packet filter configuration. Unlike ParseConfig, it accepts a partial one
+// without cols, e.g. just "fec": as libsrt recommends for a receiver, it only completes the peer's
+// configuration (see Negotiate). The values it has must be valid.
+func CheckLocal(filterStr string) error {
+	_, kv, err := parseFilter(filterStr)
+	if err != nil {
+		return err
+	}
+
+	if _, ok := kv["cols"]; ok {
+		_, err = ParseConfig(filterStr)
+	} else {
+		_, err = ParseConfig(filterStr + ",cols:" + strconv.Itoa(MinCols))
+	}
+
+	return err
+}
+
+// isPartial returns whether a local configuration has no cols, so that it can't be used on its own.
+func isPartial(filterStr string) bool {
+	_, kv, err := parseFilter(filterStr)
+	if err != nil {
+		return false
+	}
+
+	_, ok := kv["cols"]
+
+	return !ok
+}
+
 // Negotiate merges the local and the peer's packet filter configuration, as the listener does during the HSv5 handshake.
 //
 // Parameters set on only one side are taken over.
@@ -119,12 +149,23 @@ func ParseConfig(filterStr string) (Config, error) {
 // If both sides set the same parameter to different values, the configurations are incompatible.
 // The merged configuration must be supported by this package.
 //
-// If the peer has no filter, the local configuration is returned unchanged.
+// If the peer has no filter, the local configuration is returned unchanged, unless it's partial (without
+// cols, e.g. just "fec"): a partial configuration only accepts and completes a peer's filter, so a peer
+// without a filter gets none (the empty string is returned). A listener with "fec" thus gives FEC to the
+// peers that ask for it and doesn't impose it on the others.
 //
 // If only the peer has a filter, no filter is used (the empty string is returned).
 func Negotiate(local, peer string) (string, error) {
 	if len(peer) == 0 || len(local) == 0 {
 		if len(local) != 0 {
+			if isPartial(local) {
+				if err := CheckLocal(local); err != nil {
+					return "", err
+				}
+
+				return "", nil
+			}
+
 			if _, err := ParseConfig(local); err != nil {
 				return "", err
 			}

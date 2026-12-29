@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- A partial `Config.PacketFilter` without `cols`, e.g. just `fec`, as libsrt recommends for a receiver: it only completes the peer's filter configuration. A listener with `fec` thus uses FEC with the callers that ask for it (with their parameters) and none with the others, instead of rejecting the configuration. `Config.Validate` checks the values it has.
+
 ### Fixed
 
 - Accept a handshake extension message (HSREQ, HSRSP) that is longer than 12 bytes, as libsrt does. The development version of libsrt 1.6 appends its instance ID, and connections to and from it failed.

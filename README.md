@@ -85,6 +85,8 @@ Forward Error Correction (FEC) adds redundancy to the data stream, allowing the 
 
 GoSRT implements the row (one-dimensional) part of the built-in SRT FEC packet filter, based on the [SMPTE 2022-1-2007 standard](https://github.com/Haivision/srt/blob/master/docs/features/packet-filtering-and-fec.md). It is compatible with libsrt (v1.4 and later).
 
+A listener (or caller) may set only the filter type, `fec`, as libsrt recommends for a receiver: then the peer's configuration is used if the peer has one, and no filter otherwise. A server with mixed clients gives FEC to those that ask for it without imposing it on the others.
+
 You can enable FEC by providing a `PacketFilter` configuration string. The syntax is:
 `fec,cols:<N>[,rows:1][,layout:<even|staircase>][,arq:<always|onreq|never>]`
 
