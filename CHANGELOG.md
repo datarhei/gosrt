@@ -6,8 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `PktSentFilterExtra`, `PktRecvFilterExtra` and `PktRecvFilterSupply` in the statistics count the packet filter's (FEC) control packets sent and received and the DATA packets it rebuilt, as libsrt's `pktSndFilterExtra`, `pktRcvFilterExtra` and `pktRcvFilterSupply` (#208).
+
 ### Fixed
 
+- Packets rebuilt by the FEC filter were counted as received retransmits (`PktRecvRetrans`), because they carry the retransmitted flag. With reordering, the filter often rebuilds packets that are only late, so the statistic showed several times the actual retransmissions. They are counted in `PktRecvFilterSupply` now (#208).
 - Accept a handshake extension message (HSREQ, HSRSP) that is longer than 12 bytes, as libsrt does. The development version of libsrt 1.6 appends its instance ID, and connections to and from it failed.
 
 ## [v0.16.0] - 2026-12-28

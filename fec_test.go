@@ -280,6 +280,10 @@ func TestFECBenefitWithFECReconstructsPackets(t *testing.T) {
 	fmt.Printf("Packets Lost at Receiver (Network Gaps): %d\n", serverStats.Accumulated.PktRecvLoss)
 	fmt.Printf("----------------------------------\n\n")
 
+	// The filter's packets and what it rebuilt are counted apart from retransmits
+	require.Greater(t, serverStats.Accumulated.PktRecvFilterExtra, uint64(0), "FEC packets received")
+	require.Greater(t, serverStats.Accumulated.PktRecvFilterSupply, uint64(0), "packets rebuilt by FEC")
+
 	// Note: We don't check serverStats.Accumulated.PktRecvDrop == 0 anymore,
 	// because ARQ will still retransmit late packets and they will be counted as dropped.
 	// The true verification is the require.Equal(t, 100, receivedCount) in the reader goroutine!
