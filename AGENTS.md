@@ -37,7 +37,7 @@ The project is before 1.0.0: API breaks are allowed, but they have to be marked 
 
 ## Building and testing
 
-- Go 1.26 (`go.mod`). CI runs `go test -race ./...` (`.github/workflows/go-tests.yml`). Locally: `make test`, `make vet`, `make lint` (staticcheck), `make commit` (vet, fmt, lint, test).
+- Go 1.26 (`go.mod`). CI runs `go test -race ./...` (`.github/workflows/go-tests.yml`). Locally: `make test`, `make vet`, `make lint` (staticcheck), `make commit` (vet, fmt, lint, test). `make coverage` measures the coverage of all packages except `contrib`, by the tests of all packages (`-coverpkg`, as CI), and writes `cover.html`.
 - Always run `go vet ./...`, `gofmt`, and the full `go test -race ./...` before proposing a commit. The root package takes about 20 to 30 seconds.
 - Tests in the root package use fixed ports (mostly `127.0.0.1:6003`) and don't run in parallel. A test that fails while holding a port makes later tests fail too: look at the first failure.
 - **No fixed sleeps in tests.** Wait for the event, with a timeout as a fallback. Helpers:

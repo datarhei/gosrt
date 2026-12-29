@@ -1,5 +1,6 @@
 COMMIT := $(shell if [ -d .git ]; then git rev-parse HEAD; else echo "unknown"; fi)
 SHORTCOMMIT := $(shell echo $(COMMIT) | head -c 7)
+COVERPKG = $(shell go list ./... | grep -v /contrib/ | paste -sd, -)
 
 all: build
 
@@ -45,9 +46,10 @@ client:
 server:
 	cd contrib/server && CGO_ENABLED=0 go build -o server -ldflags="-s -w" -a
 
-## coverage: Generate code coverage analysis
+## coverage: Generate code coverage analysis of all packages except contrib, by the tests of all packages
 coverage:
-	go test -race -coverprofile=cover.out -timeout 60s -v ./...
+	go test -race -covermode=atomic -coverpkg=$(COVERPKG) -coverprofile=cover.out -timeout 120s ./...
+	go tool cover -func=cover.out | tail -1
 	go tool cover -html=cover.out -o cover.html
 
 ## commit: Prepare code for commit (vet, fmt, test)

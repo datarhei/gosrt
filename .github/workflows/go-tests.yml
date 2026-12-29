@@ -13,7 +13,8 @@ jobs:
               with:
                   go-version: "1.26"
             - name: Run coverage
-              run: go test -coverprofile=coverage.out -covermode=atomic -race -v ./...
+              # All tests count toward the coverage of all packages, except the example tools in contrib.
+              run: go test -coverprofile=coverage.out -covermode=atomic -coverpkg="$(go list ./... | grep -v /contrib/ | paste -sd, -)" -race -v ./...
             - name: Upload coverage to Codecov
               uses: codecov/codecov-action@v5
               with:
