@@ -42,6 +42,26 @@ func TestFreshLossReportedBeforeDeadline(t *testing.T) {
 	require.Empty(t, r.freshLoss)
 }
 
+func TestFreshLossUsesLossRTT(t *testing.T) {
+	for lossRTT, reserve := range map[uint64]uint64{
+		100_000: 120_000,
+		0:       60_000, // Unknown, uses the one of SetRTT
+	} {
+		r := reorderDropReceiver(0, 50)
+		r.SetRTT(40_000)
+		r.lossRTT = func(circular.Number) uint64 { return lossRTT }
+		var naks [][]uint32
+		r.sendNAK = func(numbers []circular.Number) { naks = append(naks, nakValues(numbers)) }
+
+		pushSlow(r, 0)
+		pushSlow(r, 2)
+		r.expireFreshLoss(slowTsbpd(0) - reserve - 1)
+		require.Empty(t, naks)
+		r.expireFreshLoss(slowTsbpd(0) - reserve)
+		require.Equal(t, [][]uint32{{1, 1}}, naks)
+	}
+}
+
 func TestFreshLossTooLateIsLeftToTolerance(t *testing.T) {
 	r := reorderDropReceiver(0, 50)
 	r.SetRTT(40_000) // a retransmission needs 60 ms

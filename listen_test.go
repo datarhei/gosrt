@@ -1166,45 +1166,68 @@ func TestListenMTUTooSmall(t *testing.T) {
 }
 
 func TestListenRejectsGroup(t *testing.T) {
-	// The extension of a libsrt caller that is a member of a broadcast group
-	group := []byte{0, 8, 0, 2, 0x40, 0, 0, 1, 1, 0, 0, 0}
-	require.Equal(t, packet.HandshakeType(REJ_GROUP), rejectedConclusion(t, &packet.CIFHandshake{
-		Version: 5, HasHS: true, IsRequest: true, SRTHS: mtuTestExtension(), MaxTransmissionUnitSize: MAX_MSS_SIZE,
-		HasSID: true, StreamId: "foobar", // libsrt always sets the config flag along with a group, which a stream ID does here
-	}, group...))
+	require.Equal(t, packet.HandshakeType(REJ_GROUP), rejectedConclusion(t, groupConclusion()))
 }
 
-// rejectedConclusion passes a conclusion request with additional handshake extensions to a listener. It requires
-// that there's no connection request for the application, and returns the type of the listener's response.
-func rejectedConclusion(t *testing.T, cif *packet.CIFHandshake, extensions ...byte) packet.HandshakeType {
+// rejectedConclusion passes a conclusion request to a listener. It requires that there's no connection request for
+// the application, and returns the type of the listener's response.
+func rejectedConclusion(t *testing.T, cif *packet.CIFHandshake) packet.HandshakeType {
 	ln, err := Listen("srt", "127.0.0.1:6003", DefaultConfig())
 	require.NoError(t, err)
 	defer ln.Close()
-	listener := ln.(*listener)
+
+	c := newConclusionCaller(t, ln.(*listener), cif)
+	require.Nil(t, c.send())
+
+	return c.response().HandshakeType
+}
+
+// conclusionCaller passes a conclusion request to a listener, as often as needed.
+type conclusionCaller struct {
+	t    *testing.T
+	ln   *listener
+	peer net.PacketConn
+	cif  *packet.CIFHandshake
+}
+
+func newConclusionCaller(t *testing.T, ln *listener, cif *packet.CIFHandshake) *conclusionCaller {
 	peer, err := net.ListenPacket("udp", "127.0.0.1:0")
 	require.NoError(t, err)
-	defer peer.Close()
-	addr := peer.LocalAddr()
-	p := packet.NewPacket(addr)
-	p.Header().IsControlPacket = true
-	p.Header().ControlType = packet.CTRLTYPE_HANDSHAKE
+	t.Cleanup(func() { peer.Close() })
+
 	cif.InitialPacketSequenceNumber = circular.New(0, packet.MAX_SEQUENCENUMBER)
 	cif.MaxFlowWindowSize = 25600
 	cif.HandshakeType = packet.HSTYPE_CONCLUSION
 	cif.SRTSocketId = 55555
-	cif.SynCookie = listener.syncookie.Get(addr.String())
-	p.MarshalCIF(cif)
-	p.SetData(append(p.Data(), extensions...))
-	require.Nil(t, newConnRequest(listener, p))
-	require.NoError(t, peer.SetReadDeadline(time.Now().Add(time.Second)))
+	cif.SynCookie = ln.syncookie.Get(peer.LocalAddr().String())
+
+	return &conclusionCaller{t: t, ln: ln, peer: peer, cif: cif}
+}
+
+// send returns the request for the application, or nil if there's none.
+func (c *conclusionCaller) send() *connRequest {
+	p := packet.NewPacket(c.peer.LocalAddr())
+	p.Header().IsControlPacket = true
+	p.Header().ControlType = packet.CTRLTYPE_HANDSHAKE
+	p.MarshalCIF(c.cif)
+
+	return newConnRequest(c.ln, p)
+}
+
+// response returns the next response of the listener.
+func (c *conclusionCaller) response() *packet.CIFHandshake {
+	c.t.Helper()
+
+	require.NoError(c.t, c.peer.SetReadDeadline(time.Now().Add(time.Second)))
 	buf := make([]byte, MAX_MSS_SIZE)
-	n, _, err := peer.ReadFrom(buf)
-	require.NoError(t, err)
-	response, err := packet.NewPacketFromData(addr, buf[:n])
-	require.NoError(t, err)
-	respcif := &packet.CIFHandshake{}
-	require.NoError(t, response.UnmarshalCIF(respcif))
-	return respcif.HandshakeType
+	n, _, err := c.peer.ReadFrom(buf)
+	require.NoError(c.t, err)
+	p, err := packet.NewPacketFromData(c.ln.addr, buf[:n])
+	require.NoError(c.t, err)
+	cif := &packet.CIFHandshake{}
+	require.NoError(c.t, p.UnmarshalCIF(cif))
+
+	return cif
 }
 
 // encryptedRequest listens with listenConfig, dials with dialConfig, and handles the request with the given
@@ -1253,20 +1276,16 @@ func TestListenEnforcedEncryption(t *testing.T) {
 	encrypted := DefaultConfig()
 	encrypted.Passphrase = "foobarfoobar"
 
-	rejected := func(reason RejectionReason) string {
-		return "connection rejected: " + packet.HandshakeType(reason).String()
-	}
-
 	t.Run("no passphrase", func(t *testing.T) {
 		_, callerErr, _, acceptErr := encryptedRequest(t, DefaultConfig(), encrypted, "")
 		require.ErrorIs(t, acceptErr, ErrKeyMaterial)
-		require.EqualError(t, callerErr, rejected(REJ_UNSECURE))
+		require.EqualError(t, callerErr, rejection(REJ_UNSECURE))
 	})
 
 	t.Run("wrong passphrase", func(t *testing.T) {
 		_, callerErr, _, acceptErr := encryptedRequest(t, DefaultConfig(), encrypted, "barfoobarfoo")
 		require.ErrorIs(t, acceptErr, ErrKeyMaterial)
-		require.EqualError(t, callerErr, rejected(REJ_BADSECRET))
+		require.EqualError(t, callerErr, rejection(REJ_BADSECRET))
 	})
 
 	t.Run("right passphrase", func(t *testing.T) {

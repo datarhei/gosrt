@@ -24,6 +24,10 @@ type ReceiveConfig struct {
 	OnSendNAK             func(list []circular.Number)
 	OnDeliver             func(p packet.Packet)
 
+	// LossRTT is optional. It returns the RTT in microseconds for a retransmission of a packet, or 0 to use the one of
+	// SetRTT.
+	LossRTT func(seq circular.Number) uint64
+
 	// OnSequenceDiscrepancy is called with the sequence number of a packet that is past the end of the
 	// empty receive buffer. As in libsrt, receiving can't continue and the connection should be closed.
 	// It's called with the receiver's lock held and must not call back into the receiver.
@@ -42,6 +46,7 @@ type ReceiveConfig struct {
 
 // receiver implements the Receiver interface
 type receiver struct {
+	lossRTT                     func(seq circular.Number) uint64
 	maxSeenSequenceNumber       circular.Number
 	lastACKSequenceNumber       circular.Number
 	lastDeliveredSequenceNumber circular.Number
@@ -103,6 +108,7 @@ type receiver struct {
 // NewReceiver takes a ReceiveConfig and returns a new Receiver
 func NewReceiver(config ReceiveConfig) congestion.Receiver {
 	r := &receiver{
+		lossRTT:                     config.LossRTT,
 		maxSeenSequenceNumber:       config.InitialSequenceNumber.Dec(),
 		lastACKSequenceNumber:       config.InitialSequenceNumber.Dec(),
 		lastDeliveredSequenceNumber: config.InitialSequenceNumber.Dec(),
@@ -361,13 +367,19 @@ func (r *receiver) push(pkt packet.Packet, dropped bool) {
 		return
 	}
 
+	var before *list.Element
+	inOrder := true
+
 	if pkt.Header().PacketSequenceNumber.Equals(r.maxSeenSequenceNumber.Inc()) {
 		// In order, the packet we expected
 		r.maxSeenSequenceNumber = r.skipDropped(pkt.Header().PacketSequenceNumber)
 	} else if pkt.Header().PacketSequenceNumber.Lte(r.maxSeenSequenceNumber) {
-		// Out of order, is it a missing piece? put it in the correct position
-		var before *list.Element
-		for e := r.packetList.Front(); e != nil; e = e.Next() {
+		r.unlose(pkt)
+
+		// Out of order, is it a missing piece? put it in the correct position. Search from the end, that's where the
+		// copies from the other links of a group are. A DROPREQ can extend maxSeen past the last buffered packet,
+		// so the end may be the correct position.
+		for e := r.packetList.Back(); e != nil; e = e.Prev() {
 			p := e.Value.(packet.Packet)
 
 			if p.Header().PacketSequenceNumber == pkt.Header().PacketSequenceNumber {
@@ -376,35 +388,21 @@ func (r *receiver) push(pkt packet.Packet, dropped bool) {
 				r.statistics.PktDuplicate++
 				r.statistics.ByteDuplicate += pktLen
 
-				r.unlose(pkt)
 				return
-			} else if p.Header().PacketSequenceNumber.Gt(pkt.Header().PacketSequenceNumber) {
-				before = e
+			} else if p.Header().PacketSequenceNumber.Lt(pkt.Header().PacketSequenceNumber) {
 				break
 			}
+
+			before = e
 		}
-		// A DROPREQ can extend maxSeen past the last buffered packet. Accept
-		// a packet in that tail if it arrives before the drop is acknowledged.
-		if dropped {
-			r.markDropped(pkt)
-		} else {
-			r.statistics.PktBuf++
-			r.statistics.PktUnique++
+
+		if !dropped {
 			r.statistics.PktLate++
-			r.statistics.ByteBuf += pktLen
-			r.statistics.ByteUnique += pktLen
 			r.statistics.ByteLate += pktLen
 		}
-		if before != nil {
-			r.packetList.InsertBefore(pkt, before)
-		} else {
-			r.packetList.PushBack(pkt)
-		}
-		r.unlose(pkt)
-		// Retransmissions count as sent in order; original late packets were reordered.
-		r.inserted(pkt.Header().RetransmittedPacketFlag, pkt.Header().PacketSequenceNumber)
 
-		return
+		// Retransmissions count as sent in order; original late packets were reordered.
+		inOrder = pkt.Header().RetransmittedPacketFlag
 	} else {
 		// Too far ahead, there are some missing sequence numbers. The NAK is sent immediately or,
 		// with a reorder tolerance (SRTO_LOSSMAXTTL), after that many more packets arrived.
@@ -432,9 +430,13 @@ func (r *receiver) push(pkt packet.Packet, dropped bool) {
 		r.statistics.ByteUnique += pktLen
 	}
 
-	r.packetList.PushBack(pkt)
+	if before != nil {
+		r.packetList.InsertBefore(pkt, before)
+	} else {
+		r.packetList.PushBack(pkt)
+	}
 
-	r.inserted(true, pkt.Header().PacketSequenceNumber)
+	r.inserted(inOrder, pkt.Header().PacketSequenceNumber)
 }
 
 // belated counts a packet that arrived too late, and updates the moving average of how late belated packets are, as

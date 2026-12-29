@@ -1,6 +1,8 @@
 package live
 
 import (
+	"cmp"
+
 	"github.com/datarhei/gosrt/circular"
 	"github.com/datarhei/gosrt/packet"
 )
@@ -115,11 +117,15 @@ func (r *receiver) expireFreshLoss(now uint64) {
 		return
 	}
 
-	reserve := r.rtt + lossRetransmitMargin
 	list := []circular.Number{}
 	kept := r.freshLoss[:0]
 	for _, l := range r.freshLoss {
 		if l.deadline > now {
+			rtt := r.rtt
+			if r.lossRTT != nil {
+				rtt = cmp.Or(r.lossRTT(l.from), rtt)
+			}
+			reserve := rtt + lossRetransmitMargin
 			if left := l.deadline - now; left <= reserve && left >= reserve/2 {
 				list = append(list, l.from, l.to)
 				continue

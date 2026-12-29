@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Connection bonding, compatible with the groups of libsrt. A listener with `GroupConnect` accepts broadcast and main/backup groups as one connection, and `DialGroup` sends a stream over several links (broadcast). See "Connection bonding" in the README. `Config.Validate` accepts `GroupConnect` now, unless `PacketFilter` is set (#201).
+
 ### Fixed
 
 - Accept a handshake extension message (HSREQ, HSRSP) that is longer than 12 bytes, as libsrt does. The development version of libsrt 1.6 appends its instance ID, and connections to and from it failed.
