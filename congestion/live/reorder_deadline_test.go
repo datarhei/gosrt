@@ -94,7 +94,7 @@ func TestFreshLossWithoutDeadlineWaitsForTolerance(t *testing.T) {
 	r := reorderDropReceiver(0, 3)
 	var naks [][]uint32
 	r.sendNAK = func(numbers []circular.Number) { naks = append(naks, nakValues(numbers)) }
-	r.freshLoss = []freshLoss{{dropSeq(1), dropSeq(1), 3, 0}}
+	r.freshLoss = []freshLoss{{dropSeq(1), dropSeq(1), 3, 0, 0}}
 
 	r.expireFreshLoss(^uint64(0) / 2)
 	require.Empty(t, naks)

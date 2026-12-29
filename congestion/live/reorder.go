@@ -27,14 +27,19 @@ import (
 //     arrive before the missing packets are due (smoothed RTT plus a margin before the PktTsbpdTime of the
 //     packet before the gap), even if its TTL isn't used up. The tolerance counts packets, so at a low packet
 //     rate it can take longer than the latency. libsrt has no such check. See expireFreshLoss.
+//   - The age limit (LossMaxDelay, not a libsrt option): a fresh loss is also reported once it's that old.
+//     The tolerance counts packets, so in time it's short at a high packet rate and long at a low one, and
+//     the delay between the paths of a bonded sender is a time. See expireFreshLoss.
 
 // freshLoss is a range of missing packets that is reported with a NAK after ttl more packets arrived, or
-// earlier if a retransmission requested later wouldn't arrive before deadline.
+// earlier if a retransmission requested later wouldn't arrive before deadline, or once it's older than the
+// max. reorder delay.
 type freshLoss struct {
-	from     circular.Number
-	to       circular.Number
-	ttl      int
-	deadline uint64 // PktTsbpdTime of the last packet before the range, 0 = none
+	from       circular.Number
+	to         circular.Number
+	ttl        int
+	deadline   uint64 // PktTsbpdTime of the last packet before the range, 0 = none
+	registered uint64 // when the gap was found (the receiver's time)
 }
 
 // registerLoss registers a range of missing packets. If there's no reorder tolerance, a NAK is sent immediately.
@@ -51,10 +56,11 @@ func (r *receiver) registerLoss(from, to circular.Number, deadline uint64) {
 
 	for i := 0; i < len(missing); i += 2 {
 		r.freshLoss = append(r.freshLoss, freshLoss{
-			from:     missing[i],
-			to:       missing[i+1],
-			ttl:      int(r.reorderTolerance),
-			deadline: deadline,
+			from:       missing[i],
+			to:         missing[i+1],
+			ttl:        int(r.reorderTolerance),
+			deadline:   deadline,
+			registered: r.now(),
 		})
 	}
 }
@@ -109,7 +115,10 @@ const lossRetransmitMargin = 20_000
 //
 // The smoothed RTT is used, not RTT + 4*RTTVar as for the NAK interval: on paths with a large RTT
 // variance (e.g. cellular), that would report gaps far too early, and originals that arrive in time
-// would be retransmitted anyway. The caller must hold the lock.
+// would be retransmitted anyway.
+//
+// With a max. reorder delay (LossMaxDelay), a range is also reported once it's that old, whatever the
+// number of packets that followed it. The caller must hold the lock.
 func (r *receiver) expireFreshLoss(now uint64) {
 	if len(r.freshLoss) == 0 {
 		return
@@ -119,6 +128,10 @@ func (r *receiver) expireFreshLoss(now uint64) {
 	list := []circular.Number{}
 	kept := r.freshLoss[:0]
 	for _, l := range r.freshLoss {
+		if r.maxReorderDelay != 0 && now >= l.registered && now-l.registered >= r.maxReorderDelay {
+			list = append(list, l.from, l.to)
+			continue
+		}
 		if l.deadline > now {
 			if left := l.deadline - now; left <= reserve && left >= reserve/2 {
 				list = append(list, l.from, l.to)

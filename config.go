@@ -107,6 +107,12 @@ type Config struct {
 	// bursts, and the next burst is NAKed and retransmitted. Default: 0.
 	LossMinTTL uint32
 
+	// Max. age of a gap within the reorder tolerance: a gap is reported with a NAK once it's this old,
+	// even if fewer packets than the reorder tolerance followed it. The tolerance in packets is short in
+	// time at a high packet rate and long at a low one; this bounds it in time, whatever the rate. 0 means
+	// no limit in time. Needs LossMaxTTL > 0. Not a libsrt option, so it can't be set in an SRT URL.
+	LossMaxDelay time.Duration
+
 	// Bandwidth limit in bytes/s.
 	// SRTO_MAXBW
 	MaxBW int64
@@ -251,6 +257,7 @@ var defaultConfig Config = Config{
 	Latency:               -1,
 	LossMaxTTL:            0,
 	LossMinTTL:            0,
+	LossMaxDelay:          0,
 	MaxBW:                 -1,
 	MessageAPI:            false,
 	MinVersion:            SRT_VERSION,
@@ -765,6 +772,14 @@ func (c *Config) Validate() error {
 
 	if c.LossMinTTL > c.LossMaxTTL {
 		return fmt.Errorf("config: LossMinTTL must not be larger than LossMaxTTL")
+	}
+
+	if c.LossMaxDelay < 0 {
+		return fmt.Errorf("config: LossMaxDelay must not be negative")
+	}
+
+	if c.LossMaxDelay > 0 && c.LossMaxTTL == 0 {
+		return fmt.Errorf("config: LossMaxDelay needs a reorder tolerance (LossMaxTTL > 0)")
 	}
 
 	if c.MinVersion != SRT_VERSION {
