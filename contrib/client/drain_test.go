@@ -43,10 +43,14 @@ func TestDrain(t *testing.T) {
 	conn, err := srt.Dial("srt", ln.Addr().String(), srt.DefaultConfig())
 	require.NoError(t, err)
 
+	// At a live rate (~10 Mbit/s), as the client sends. Written at once, the 500 packets (~660 KB) can overflow
+	// the receiving UDP socket on a slow machine; packets lost at the end of the burst are never NAKed, because no
+	// later packet shows the gap, and the sender drops them after the drop delay, so the test failed at random.
 	block := make([]byte, 1316)
 	for range 500 {
 		_, err := conn.Write(block)
 		require.NoError(t, err)
+		time.Sleep(time.Millisecond)
 	}
 
 	// Without waiting, the close discards what hasn't been delivered yet

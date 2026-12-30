@@ -21,29 +21,32 @@ type Statistics struct {
 }
 
 type StatisticsAccumulated struct {
-	PktSent           uint64 // The total number of sent DATA packets, including retransmitted packets
-	PktRecv           uint64 // The total number of received DATA packets, including retransmitted packets
-	PktSentUnique     uint64 // The total number of unique DATA packets sent by the SRT sender
-	PktRecvUnique     uint64 // The total number of unique original, retransmitted or recovered by the packet filter DATA packets received in time, decrypted without errors and, as a result, scheduled for delivery to the upstream application by the SRT receiver.
-	PktSendLoss       uint64 // The total number of DATA packets that the receiver reported as lost (NAK), as in libsrt. Packets that the sender drops because they're too late are counted in PktSendDrop only
-	PktRecvLoss       uint64 // The total number of SRT DATA packets detected as presently missing (either reordered or lost) at the receiver side
-	PktRecvLost       uint64 // The total number of actually lost (not delivered) SRT DATA packets
-	PktRetrans        uint64 // The total number of retransmitted packets sent by the SRT sender
-	PktRecvRetrans    uint64 // The total number of retransmitted packets registered at the receiver side
-	PktSentACK        uint64 // The total number of sent ACK (Acknowledgement) control packets
-	PktRecvACK        uint64 // The total number of received ACK (Acknowledgement) control packets
-	PktSentNAK        uint64 // The total number of sent NAK (Negative Acknowledgement) control packets
-	PktRecvNAK        uint64 // The total number of received NAK (Negative Acknowledgement) control packets
-	PktSentKM         uint64 // The total number of sent KM (Key Material) control packets
-	PktRecvKM         uint64 // The total number of received KM (Key Material) control packets
-	PktRecvShutdown   uint64 // The total number of received SHUTDOWN control packets: the peer closed the connection on purpose
-	UsSndDuration     uint64 // The total accumulated time in microseconds, during which the SRT sender has some data to transmit, including packets that have been sent, but not yet acknowledged
-	PktRecvBelated    uint64 // The total number of packets that arrived too late
-	PktRecvLate       uint64 // The total number of packets that arrived late (out of order) but in time
-	PktSendDrop       uint64 // The total number of dropped by the SRT sender DATA packets that have no chance to be delivered in time
-	PktSendDropUnsent uint64 // The total number of DATA packets that the sender dropped because they're too late, without having sent them, because the flow window held them back: the receiver had no room for them. They are included in PktSendDrop
-	PktRecvDrop       uint64 // The total number of DATA packets not delivered to the upstream application, as in libsrt: skipped because they didn't arrive in time or the sender dropped them (also in PktRecvLost), undecryptable, or didn't fit into the receive buffer (PktRecvBufferFull). Not included are belated (PktRecvBelated) and duplicate (PktRecvDuplicate) packets
-	PktRecvUndecrypt  uint64 // The total number of packets that failed to be decrypted at the receiver side
+	PktSent             uint64 // The total number of sent DATA packets, including retransmitted packets and the control packets of the packet filter (FEC), as in libsrt
+	PktRecv             uint64 // The total number of received DATA packets, including retransmitted packets and the control packets of the packet filter (FEC), but not the packets it rebuilt, as in libsrt
+	PktSentUnique       uint64 // The total number of unique DATA packets sent by the SRT sender
+	PktRecvUnique       uint64 // The total number of unique original, retransmitted or recovered by the packet filter DATA packets received in time, decrypted without errors and, as a result, scheduled for delivery to the upstream application by the SRT receiver.
+	PktSendLoss         uint64 // The total number of DATA packets that the receiver reported as lost (NAK), as in libsrt. Packets that the sender drops because they're too late are counted in PktSendDrop only
+	PktRecvLoss         uint64 // The total number of SRT DATA packets detected as presently missing (either reordered or lost) at the receiver side
+	PktRecvLost         uint64 // The total number of actually lost (not delivered) SRT DATA packets
+	PktRetrans          uint64 // The total number of retransmitted packets sent by the SRT sender
+	PktRecvRetrans      uint64 // The total number of retransmitted packets registered at the receiver side
+	PktSentACK          uint64 // The total number of sent ACK (Acknowledgement) control packets
+	PktRecvACK          uint64 // The total number of received ACK (Acknowledgement) control packets
+	PktSentNAK          uint64 // The total number of sent NAK (Negative Acknowledgement) control packets
+	PktRecvNAK          uint64 // The total number of received NAK (Negative Acknowledgement) control packets
+	PktSentKM           uint64 // The total number of sent KM (Key Material) control packets
+	PktRecvKM           uint64 // The total number of received KM (Key Material) control packets
+	PktSentFilterExtra  uint64 // The total number of control packets the packet filter (FEC) sent, as libsrt's pktSndFilterExtra
+	PktRecvFilterExtra  uint64 // The total number of control packets of the packet filter (FEC) received, as libsrt's pktRcvFilterExtra
+	PktRecvFilterSupply uint64 // The total number of DATA packets rebuilt by the packet filter (FEC), as libsrt's pktRcvFilterSupply. Not counted in PktRecvRetrans
+	PktRecvShutdown     uint64 // The total number of received SHUTDOWN control packets: the peer closed the connection on purpose
+	UsSndDuration       uint64 // The total accumulated time in microseconds, during which the SRT sender has some data to transmit, including packets that have been sent, but not yet acknowledged
+	PktRecvBelated      uint64 // The total number of packets that arrived too late
+	PktRecvLate         uint64 // The total number of packets that arrived late (out of order) but in time
+	PktSendDrop         uint64 // The total number of dropped by the SRT sender DATA packets that have no chance to be delivered in time
+	PktSendDropUnsent   uint64 // The total number of DATA packets that the sender dropped because they're too late, without having sent them, because the flow window held them back: the receiver had no room for them. They are included in PktSendDrop
+	PktRecvDrop         uint64 // The total number of DATA packets not delivered to the upstream application, as in libsrt: skipped because they didn't arrive in time or the sender dropped them (also in PktRecvLost), undecryptable, or didn't fit into the receive buffer (PktRecvBufferFull). Not included are belated (PktRecvBelated) and duplicate (PktRecvDuplicate) packets
+	PktRecvUndecrypt    uint64 // The total number of packets that failed to be decrypted at the receiver side
 
 	PktRecvBufferFull uint64 // The total number of DATA packets dropped by the SRT receiver because they didn't fit into the receive buffer (ReceiverBufferSize). They are included in PktRecvDrop.
 	PktRecvDuplicate  uint64 // The total number of DATA packets that arrived while they already were in the receive buffer, e.g. because they have been retransmitted unnecessarily
@@ -68,8 +71,8 @@ type StatisticsAccumulated struct {
 type StatisticsInterval struct {
 	MsInterval uint64 // Length of the interval, in milliseconds
 
-	PktSent        uint64 // Number of sent DATA packets, including retransmitted packets
-	PktRecv        uint64 // Number of received DATA packets, including retransmitted packets
+	PktSent        uint64 // Number of sent DATA packets, including retransmitted packets and the control packets of the packet filter (FEC), as in libsrt
+	PktRecv        uint64 // Number of received DATA packets, including retransmitted packets and the control packets of the packet filter (FEC), but not the packets it rebuilt, as in libsrt
 	PktSentUnique  uint64 // Number of unique DATA packets sent by the SRT sender
 	PktRecvUnique  uint64 // Number of unique original, retransmitted or recovered by the packet filter DATA packets received in time, decrypted without errors and, as a result, scheduled for delivery to the upstream application by the SRT receiver.
 	PktSendLoss    uint64 // Number of DATA packets that the receiver reported as lost, see StatisticsAccumulated.PktSendLoss
@@ -81,6 +84,10 @@ type StatisticsInterval struct {
 	PktRecvACK     uint64 // Number of received ACK (Acknowledgement) control packets
 	PktSentNAK     uint64 // Number of sent NAK (Negative Acknowledgement) control packets
 	PktRecvNAK     uint64 // Number of received NAK (Negative Acknowledgement) control packets
+
+	PktSentFilterExtra  uint64 // Number of control packets the packet filter (FEC) sent
+	PktRecvFilterExtra  uint64 // Number of control packets of the packet filter (FEC) received
+	PktRecvFilterSupply uint64 // Number of DATA packets rebuilt by the packet filter (FEC), not counted in PktRecvRetrans
 
 	MbpsSendRate float64 // Sending rate, in Mbps
 	MbpsRecvRate float64 // Receiving rate, in Mbps
@@ -159,91 +166,97 @@ func (c *srtConn) Stats(s *Statistics) {
 
 	// Accumulated
 	s.Accumulated = StatisticsAccumulated{
-		PktSent:            send.Pkt,
-		PktRecv:            recv.Pkt,
-		PktSentUnique:      send.PktUnique,
-		PktRecvUnique:      recv.PktUnique,
-		PktSendLoss:        send.PktLoss,
-		PktRecvLoss:        recv.PktLoss,
-		PktRecvLost:        recv.PktLost,
-		PktRecvBelated:     recv.PktBelated,
-		PktRecvLate:        recv.PktLate,
-		PktRetrans:         send.PktRetrans,
-		PktRecvRetrans:     recv.PktRetrans,
-		PktSentACK:         c.statistics.pktSentACK,
-		PktRecvACK:         c.statistics.pktRecvACK,
-		PktSentNAK:         c.statistics.pktSentNAK,
-		PktRecvNAK:         c.statistics.pktRecvNAK,
-		PktSentKM:          c.statistics.pktSentKM,
-		PktRecvKM:          c.statistics.pktRecvKM,
-		PktRecvShutdown:    c.statistics.pktRecvShutdown,
-		UsSndDuration:      send.UsSndDuration,
-		PktSendDrop:        send.PktDrop,
-		PktSendDropUnsent:  send.PktDropUnsent,
-		PktRecvDrop:        recv.PktDrop,
-		PktRecvUndecrypt:   c.statistics.pktRecvUndecrypt,
-		PktRecvBufferFull:  recv.PktBufferFull,
-		PktRecvDuplicate:   recv.PktDuplicate,
-		PktRecvQueueFull:   c.pktRecvQueueFull.Load(),
-		ByteSent:           send.Byte + (send.Pkt * c.statistics.headerSize),
-		ByteRecv:           recv.Byte + (recv.Pkt * c.statistics.headerSize),
-		ByteSentUnique:     send.ByteUnique + (send.PktUnique * c.statistics.headerSize),
-		ByteRecvUnique:     recv.ByteUnique + (recv.PktUnique * c.statistics.headerSize),
-		ByteRecvLoss:       recv.ByteLoss + (recv.PktLoss * c.statistics.headerSize),
-		ByteRecvBelated:    recv.ByteBelated + (recv.PktBelated * c.statistics.headerSize),
-		ByteRecvLate:       recv.ByteLate + (recv.PktLate * c.statistics.headerSize),
-		ByteRetrans:        send.ByteRetrans + (send.PktRetrans * c.statistics.headerSize),
-		ByteRecvRetrans:    recv.ByteRetrans + (recv.PktRetrans * c.statistics.headerSize),
-		ByteSendDrop:       send.ByteDrop + (send.PktDrop * c.statistics.headerSize),
-		ByteSendDropUnsent: send.ByteDropUnsent + (send.PktDropUnsent * c.statistics.headerSize),
-		ByteRecvDrop:       recv.ByteDrop + (recv.PktDrop * c.statistics.headerSize),
-		ByteRecvDuplicate:  recv.ByteDuplicate + (recv.PktDuplicate * c.statistics.headerSize),
-		ByteRecvUndecrypt:  c.statistics.byteRecvUndecrypt + (c.statistics.pktRecvUndecrypt * c.statistics.headerSize),
+		PktSent:             send.Pkt + c.statistics.pktSentFilterExtra,
+		PktRecv:             recv.Pkt + c.statistics.pktRecvFilterExtra,
+		PktSentUnique:       send.PktUnique,
+		PktRecvUnique:       recv.PktUnique,
+		PktSendLoss:         send.PktLoss,
+		PktRecvLoss:         recv.PktLoss,
+		PktRecvLost:         recv.PktLost,
+		PktRecvBelated:      recv.PktBelated,
+		PktRecvLate:         recv.PktLate,
+		PktRetrans:          send.PktRetrans,
+		PktRecvRetrans:      recv.PktRetrans,
+		PktSentACK:          c.statistics.pktSentACK,
+		PktRecvACK:          c.statistics.pktRecvACK,
+		PktSentNAK:          c.statistics.pktSentNAK,
+		PktRecvNAK:          c.statistics.pktRecvNAK,
+		PktSentKM:           c.statistics.pktSentKM,
+		PktRecvKM:           c.statistics.pktRecvKM,
+		PktSentFilterExtra:  c.statistics.pktSentFilterExtra,
+		PktRecvFilterExtra:  c.statistics.pktRecvFilterExtra,
+		PktRecvFilterSupply: recv.PktFilterSupply,
+		PktRecvShutdown:     c.statistics.pktRecvShutdown,
+		UsSndDuration:       send.UsSndDuration,
+		PktSendDrop:         send.PktDrop,
+		PktSendDropUnsent:   send.PktDropUnsent,
+		PktRecvDrop:         recv.PktDrop,
+		PktRecvUndecrypt:    c.statistics.pktRecvUndecrypt,
+		PktRecvBufferFull:   recv.PktBufferFull,
+		PktRecvDuplicate:    recv.PktDuplicate,
+		PktRecvQueueFull:    c.pktRecvQueueFull.Load(),
+		ByteSent:            send.Byte + c.statistics.byteSentFilterExtra + ((send.Pkt + c.statistics.pktSentFilterExtra) * c.statistics.headerSize),
+		ByteRecv:            recv.Byte + c.statistics.byteRecvFilterExtra + ((recv.Pkt + c.statistics.pktRecvFilterExtra) * c.statistics.headerSize),
+		ByteSentUnique:      send.ByteUnique + (send.PktUnique * c.statistics.headerSize),
+		ByteRecvUnique:      recv.ByteUnique + (recv.PktUnique * c.statistics.headerSize),
+		ByteRecvLoss:        recv.ByteLoss + (recv.PktLoss * c.statistics.headerSize),
+		ByteRecvBelated:     recv.ByteBelated + (recv.PktBelated * c.statistics.headerSize),
+		ByteRecvLate:        recv.ByteLate + (recv.PktLate * c.statistics.headerSize),
+		ByteRetrans:         send.ByteRetrans + (send.PktRetrans * c.statistics.headerSize),
+		ByteRecvRetrans:     recv.ByteRetrans + (recv.PktRetrans * c.statistics.headerSize),
+		ByteSendDrop:        send.ByteDrop + (send.PktDrop * c.statistics.headerSize),
+		ByteSendDropUnsent:  send.ByteDropUnsent + (send.PktDropUnsent * c.statistics.headerSize),
+		ByteRecvDrop:        recv.ByteDrop + (recv.PktDrop * c.statistics.headerSize),
+		ByteRecvDuplicate:   recv.ByteDuplicate + (recv.PktDuplicate * c.statistics.headerSize),
+		ByteRecvUndecrypt:   c.statistics.byteRecvUndecrypt + (c.statistics.pktRecvUndecrypt * c.statistics.headerSize),
 	}
 
 	// Interval
 	s.Interval = StatisticsInterval{
-		MsInterval:         interval,
-		PktSent:            s.Accumulated.PktSent - previous.PktSent,
-		PktRecv:            s.Accumulated.PktRecv - previous.PktRecv,
-		PktSentUnique:      s.Accumulated.PktSentUnique - previous.PktSentUnique,
-		PktRecvUnique:      s.Accumulated.PktRecvUnique - previous.PktRecvUnique,
-		PktSendLoss:        s.Accumulated.PktSendLoss - previous.PktSendLoss,
-		PktRecvLoss:        s.Accumulated.PktRecvLoss - previous.PktRecvLoss,
-		PktRecvLost:        s.Accumulated.PktRecvLost - previous.PktRecvLost,
-		PktRetrans:         s.Accumulated.PktRetrans - previous.PktRetrans,
-		PktRecvRetrans:     s.Accumulated.PktRecvRetrans - previous.PktRecvRetrans,
-		PktSentACK:         s.Accumulated.PktSentACK - previous.PktSentACK,
-		PktRecvACK:         s.Accumulated.PktRecvACK - previous.PktRecvACK,
-		PktSentNAK:         s.Accumulated.PktSentNAK - previous.PktSentNAK,
-		PktRecvNAK:         s.Accumulated.PktRecvNAK - previous.PktRecvNAK,
-		MbpsSendRate:       float64(s.Accumulated.ByteSent-previous.ByteSent) * 8 / 1024 / 1024 / (float64(interval) / 1000),
-		MbpsRecvRate:       float64(s.Accumulated.ByteRecv-previous.ByteRecv) * 8 / 1024 / 1024 / (float64(interval) / 1000),
-		UsSndDuration:      s.Accumulated.UsSndDuration - previous.UsSndDuration,
-		PktReorderDistance: recv.PktReorderDistance,
-		PktRecvBelated:     s.Accumulated.PktRecvBelated - previous.PktRecvBelated,
-		PktRecvLate:        s.Accumulated.PktRecvLate - previous.PktRecvLate,
-		PktSndDrop:         s.Accumulated.PktSendDrop - previous.PktSendDrop,
-		PktSendDropUnsent:  s.Accumulated.PktSendDropUnsent - previous.PktSendDropUnsent,
-		PktRecvDrop:        s.Accumulated.PktRecvDrop - previous.PktRecvDrop,
-		PktRecvUndecrypt:   s.Accumulated.PktRecvUndecrypt - previous.PktRecvUndecrypt,
-		PktRecvBufferFull:  s.Accumulated.PktRecvBufferFull - previous.PktRecvBufferFull,
-		PktRecvDuplicate:   s.Accumulated.PktRecvDuplicate - previous.PktRecvDuplicate,
-		PktRecvQueueFull:   s.Accumulated.PktRecvQueueFull - previous.PktRecvQueueFull,
-		ByteSent:           s.Accumulated.ByteSent - previous.ByteSent,
-		ByteRecv:           s.Accumulated.ByteRecv - previous.ByteRecv,
-		ByteSentUnique:     s.Accumulated.ByteSentUnique - previous.ByteSentUnique,
-		ByteRecvUnique:     s.Accumulated.ByteRecvUnique - previous.ByteRecvUnique,
-		ByteRecvLoss:       s.Accumulated.ByteRecvLoss - previous.ByteRecvLoss,
-		ByteRetrans:        s.Accumulated.ByteRetrans - previous.ByteRetrans,
-		ByteRecvRetrans:    s.Accumulated.ByteRecvRetrans - previous.ByteRecvRetrans,
-		ByteRecvBelated:    s.Accumulated.ByteRecvBelated - previous.ByteRecvBelated,
-		ByteRecvLate:       s.Accumulated.ByteRecvLate - previous.ByteRecvLate,
-		ByteSendDrop:       s.Accumulated.ByteSendDrop - previous.ByteSendDrop,
-		ByteSendDropUnsent: s.Accumulated.ByteSendDropUnsent - previous.ByteSendDropUnsent,
-		ByteRecvDrop:       s.Accumulated.ByteRecvDrop - previous.ByteRecvDrop,
-		ByteRecvDuplicate:  s.Accumulated.ByteRecvDuplicate - previous.ByteRecvDuplicate,
-		ByteRecvUndecrypt:  s.Accumulated.ByteRecvUndecrypt - previous.ByteRecvUndecrypt,
+		MsInterval:          interval,
+		PktSent:             s.Accumulated.PktSent - previous.PktSent,
+		PktRecv:             s.Accumulated.PktRecv - previous.PktRecv,
+		PktSentUnique:       s.Accumulated.PktSentUnique - previous.PktSentUnique,
+		PktRecvUnique:       s.Accumulated.PktRecvUnique - previous.PktRecvUnique,
+		PktSendLoss:         s.Accumulated.PktSendLoss - previous.PktSendLoss,
+		PktRecvLoss:         s.Accumulated.PktRecvLoss - previous.PktRecvLoss,
+		PktRecvLost:         s.Accumulated.PktRecvLost - previous.PktRecvLost,
+		PktRetrans:          s.Accumulated.PktRetrans - previous.PktRetrans,
+		PktRecvRetrans:      s.Accumulated.PktRecvRetrans - previous.PktRecvRetrans,
+		PktSentACK:          s.Accumulated.PktSentACK - previous.PktSentACK,
+		PktRecvACK:          s.Accumulated.PktRecvACK - previous.PktRecvACK,
+		PktSentNAK:          s.Accumulated.PktSentNAK - previous.PktSentNAK,
+		PktRecvNAK:          s.Accumulated.PktRecvNAK - previous.PktRecvNAK,
+		PktSentFilterExtra:  s.Accumulated.PktSentFilterExtra - previous.PktSentFilterExtra,
+		PktRecvFilterExtra:  s.Accumulated.PktRecvFilterExtra - previous.PktRecvFilterExtra,
+		PktRecvFilterSupply: s.Accumulated.PktRecvFilterSupply - previous.PktRecvFilterSupply,
+		MbpsSendRate:        float64(s.Accumulated.ByteSent-previous.ByteSent) * 8 / 1024 / 1024 / (float64(interval) / 1000),
+		MbpsRecvRate:        float64(s.Accumulated.ByteRecv-previous.ByteRecv) * 8 / 1024 / 1024 / (float64(interval) / 1000),
+		UsSndDuration:       s.Accumulated.UsSndDuration - previous.UsSndDuration,
+		PktReorderDistance:  recv.PktReorderDistance,
+		PktRecvBelated:      s.Accumulated.PktRecvBelated - previous.PktRecvBelated,
+		PktRecvLate:         s.Accumulated.PktRecvLate - previous.PktRecvLate,
+		PktSndDrop:          s.Accumulated.PktSendDrop - previous.PktSendDrop,
+		PktSendDropUnsent:   s.Accumulated.PktSendDropUnsent - previous.PktSendDropUnsent,
+		PktRecvDrop:         s.Accumulated.PktRecvDrop - previous.PktRecvDrop,
+		PktRecvUndecrypt:    s.Accumulated.PktRecvUndecrypt - previous.PktRecvUndecrypt,
+		PktRecvBufferFull:   s.Accumulated.PktRecvBufferFull - previous.PktRecvBufferFull,
+		PktRecvDuplicate:    s.Accumulated.PktRecvDuplicate - previous.PktRecvDuplicate,
+		PktRecvQueueFull:    s.Accumulated.PktRecvQueueFull - previous.PktRecvQueueFull,
+		ByteSent:            s.Accumulated.ByteSent - previous.ByteSent,
+		ByteRecv:            s.Accumulated.ByteRecv - previous.ByteRecv,
+		ByteSentUnique:      s.Accumulated.ByteSentUnique - previous.ByteSentUnique,
+		ByteRecvUnique:      s.Accumulated.ByteRecvUnique - previous.ByteRecvUnique,
+		ByteRecvLoss:        s.Accumulated.ByteRecvLoss - previous.ByteRecvLoss,
+		ByteRetrans:         s.Accumulated.ByteRetrans - previous.ByteRetrans,
+		ByteRecvRetrans:     s.Accumulated.ByteRecvRetrans - previous.ByteRecvRetrans,
+		ByteRecvBelated:     s.Accumulated.ByteRecvBelated - previous.ByteRecvBelated,
+		ByteRecvLate:        s.Accumulated.ByteRecvLate - previous.ByteRecvLate,
+		ByteSendDrop:        s.Accumulated.ByteSendDrop - previous.ByteSendDrop,
+		ByteSendDropUnsent:  s.Accumulated.ByteSendDropUnsent - previous.ByteSendDropUnsent,
+		ByteRecvDrop:        s.Accumulated.ByteRecvDrop - previous.ByteRecvDrop,
+		ByteRecvDuplicate:   s.Accumulated.ByteRecvDuplicate - previous.ByteRecvDuplicate,
+		ByteRecvUndecrypt:   s.Accumulated.ByteRecvUndecrypt - previous.ByteRecvUndecrypt,
 	}
 
 	// Instantaneous

@@ -23,6 +23,38 @@ func mockLiveRecv(onSendACK func(seq circular.Number, light bool), onSendNAK fun
 	return recv.(*receiver)
 }
 
+// A packet rebuilt by the FEC filter carries the retransmitted flag, but isn't counted as a received
+// retransmit (as libsrt's pktRcvFilterSupply).
+func TestRecvCountsRebuiltPacketsApartFromRetransmits(t *testing.T) {
+	recv := mockLiveRecv(nil, func(list []circular.Number) {}, func(p packet.Packet) {})
+	addr, _ := net.ResolveIPAddr("ip", "127.0.0.1")
+
+	push := func(seq uint32, retransmitted, rebuilt bool) {
+		p := packet.NewPacket(addr)
+		p.Header().PacketSequenceNumber = circular.New(seq, packet.MAX_SEQUENCENUMBER)
+		p.Header().PktTsbpdTime = uint64(seq + 1)
+		p.Header().RetransmittedPacketFlag = retransmitted
+		p.Header().Rebuilt = rebuilt
+		p.SetData(make([]byte, 100))
+		recv.Push(p)
+	}
+
+	push(0, false, false)
+	push(2, false, false)
+	push(1, true, true) // rebuilt by FEC
+	push(4, false, false)
+	push(3, true, false) // a retransmit
+
+	s := recv.Stats()
+	require.Equal(t, uint64(1), s.PktRetrans)
+	require.Equal(t, uint64(1), s.PktFilterSupply)
+	require.Equal(t, uint64(100), s.ByteFilterSupply)
+
+	// As in libsrt, only the packets from the network are counted as received
+	require.Equal(t, uint64(4), s.Pkt)
+	require.Equal(t, uint64(400), s.Byte)
+}
+
 func TestRecvSequence(t *testing.T) {
 	nACK := 0
 	nNAK := 0

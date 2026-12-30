@@ -229,6 +229,7 @@ known options (similar to [srt-live-transmit](https://github.com/Haivision/srt/b
 Options of `Config` that aren't libsrt options have no URL parameter, so that SRT URLs stay compatible with libsrt-based tools:
 
 - `LossMinTTL` (packets): min. packet reorder tolerance. The adaptive tolerance (`lossmaxttl`) doesn't decay below this value. It must not be larger than `LossMaxTTL`; `LossMinTTL` = `LossMaxTTL` keeps the tolerance fixed. Useful when packets travel over several paths (link bonding), where long in-order runs over one path are normal and a decayed tolerance would NAK the next reorder burst. Default: 0.
+- `LossMaxDelay` (duration): max. age of a gap within the reorder tolerance. A gap is reported with a NAK once it's this old, even if fewer than the tolerance's number of packets followed it. The tolerance counts packets, so in time it's short at a high packet rate and long at a low one, while the delay between the paths of a bonded sender is a time; this bounds it in time. Needs `LossMaxTTL` > 0. Default: 0 (no limit).
 
 ### Usage
 

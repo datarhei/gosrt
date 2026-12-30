@@ -222,6 +222,9 @@ type PacketHeader struct {
 	LocalAddr       net.Addr
 	IsControlPacket bool
 	PktTsbpdTime    uint64 // microseconds
+	// Not on the wire: the FEC packet filter rebuilt this packet. It carries the retransmitted flag (see the
+	// reconstructor), but isn't counted as a received retransmit.
+	Rebuilt bool
 
 	// control packet fields
 

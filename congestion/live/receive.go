@@ -19,6 +19,7 @@ type ReceiveConfig struct {
 	PeriodicNAKInterval   uint64 // microseconds
 	ReorderTolerance      uint32 // packets, max. reorder tolerance (SRTO_LOSSMAXTTL)
 	MinReorderTolerance   uint32 // packets, the tolerance doesn't decay below this value; <= ReorderTolerance
+	MaxReorderDelay       uint64 // microseconds, a gap within the tolerance is reported once it's this old; 0 = no limit
 	BufferPackets         uint32 // packets, size of the receive buffer (SRTO_RCVBUF); zero uses libsrt's default
 	OnSendACK             func(seq circular.Number, light bool)
 	OnSendNAK             func(list []circular.Number)
@@ -57,6 +58,7 @@ type receiver struct {
 	periodicNAKInterval uint64 // config
 	maxReorderTolerance uint32 // config, packets
 	minReorderTolerance uint32 // config, packets
+	maxReorderDelay     uint64 // config, microseconds, 0 = no limit
 	rtt                 uint64 // microseconds, smoothed round-trip time
 
 	reorderTolerance uint32 // packets, current reorder tolerance
@@ -115,6 +117,7 @@ func NewReceiver(config ReceiveConfig) congestion.Receiver {
 		rtt:                 100_000, // as the connection's initial RTT
 		maxReorderTolerance: config.ReorderTolerance,
 		minReorderTolerance: config.MinReorderTolerance,
+		maxReorderDelay:     config.MaxReorderDelay,
 		reorderTolerance:    config.ReorderTolerance,
 
 		avgPayloadSize: 1456, //  5.1.2. SRT's Default LiveCC Algorithm
@@ -303,18 +306,27 @@ func (r *receiver) push(pkt packet.Packet, dropped bool) {
 
 	pktLen := pkt.Len()
 
-	r.rate.packets++
-	r.rate.bytes += pktLen
-
-	r.statistics.Pkt++
-	r.statistics.Byte += pktLen
-
 	//pkt.PktTsbpdTime = pkt.Timestamp + r.delay
-	if pkt.Header().RetransmittedPacketFlag {
-		r.statistics.PktRetrans++
-		r.statistics.ByteRetrans += pktLen
+	if pkt.Header().Rebuilt {
+		// Rebuilt by the FEC filter: it carries the retransmitted flag, but nothing was retransmitted, and it
+		// didn't come from the network. As in libsrt, which counts the received packets and their rate in
+		// processData for the packet from the network, before the filter, it's only counted as supplied by
+		// the filter (pktRcvFilterSupply).
+		r.statistics.PktFilterSupply++
+		r.statistics.ByteFilterSupply += pktLen
+	} else {
+		r.rate.packets++
+		r.rate.bytes += pktLen
 
-		r.rate.bytesRetrans += pktLen
+		r.statistics.Pkt++
+		r.statistics.Byte += pktLen
+
+		if pkt.Header().RetransmittedPacketFlag {
+			r.statistics.PktRetrans++
+			r.statistics.ByteRetrans += pktLen
+
+			r.rate.bytesRetrans += pktLen
+		}
 	}
 
 	//  5.1.2. SRT's Default LiveCC Algorithm

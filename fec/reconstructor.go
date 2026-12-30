@@ -234,6 +234,7 @@ func (r *Reconstructor) tryReconstruct(base uint32) packet.Packet {
 	header.OrderFlag = false
 	header.KeyBaseEncryptionFlag = packet.PacketEncryption(flagsRecov & 0x03)
 	header.RetransmittedPacketFlag = true
+	header.Rebuilt = true
 	header.MessageNumber = 1 // The original message number can't be recovered. It must not be 0, because that marks an FEC control packet.
 	header.Timestamp = tsRecov
 

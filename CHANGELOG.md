@@ -8,10 +8,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- `Config.LossMaxDelay`, a max. age for a gap within the reorder tolerance: a gap is reported with a NAK once it's this old, even if fewer packets than the tolerance (`LossMaxTTL`) followed it. The tolerance counts packets, so in time it's short at a high packet rate and long at a low one, while the delay between the paths of a bonded sender is a time; this bounds it in time, whatever the rate. 0 (the default) means no limit. `Config.Validate` requires `LossMaxTTL` > 0 with it. It's not a libsrt option, so it can only be set in the config, not in an SRT URL (#207).
+- `PktSentFilterExtra`, `PktRecvFilterExtra` and `PktRecvFilterSupply` in the statistics count the packet filter's (FEC) control packets sent and received and the DATA packets it rebuilt, as libsrt's `pktSndFilterExtra`, `pktRcvFilterExtra` and `pktRcvFilterSupply` (#208).
 - A partial `Config.PacketFilter` without `cols`, e.g. just `fec`, as libsrt recommends for a receiver: it only completes the peer's filter configuration. A listener with `fec` thus uses FEC with the callers that ask for it (with their parameters) and none with the others, instead of rejecting the configuration. `Config.Validate` checks the values it has.
+
+### Changed
+
+- `PktSent`/`ByteSent` and `PktRecv`/`ByteRecv` in the statistics include the control packets of the packet filter (FEC), and `PktRecv`/`ByteRecv` don't include the packets it rebuilt anymore, which are counted in `PktRecvFilterSupply` only, as in libsrt. `MbpsSendRate` and `MbpsRecvRate` in the interval statistics change accordingly. Without a packet filter nothing changes (#208).
 
 ### Fixed
 
+- Packets rebuilt by the FEC filter were counted as received retransmits (`PktRecvRetrans`), because they carry the retransmitted flag. With reordering, the filter often rebuilds packets that are only late, so the statistic showed several times the actual retransmissions. They are counted in `PktRecvFilterSupply` now (#208).
 - Accept a handshake extension message (HSREQ, HSRSP) that is longer than 12 bytes, as libsrt does. The development version of libsrt 1.6 appends its instance ID, and connections to and from it failed.
 
 ## [v0.16.0] - 2026-12-28
