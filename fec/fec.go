@@ -113,8 +113,8 @@ func ParseConfig(filterStr string) (Config, error) {
 }
 
 // CheckLocal checks a local packet filter configuration. Unlike ParseConfig, it accepts a partial one
-// without cols, e.g. just "fec": as libsrt recommends for a receiver, it only completes the peer's
-// configuration (see Negotiate). The values it has must be valid.
+// without cols, e.g. just "fec", as libsrt does: it's completed by the peer's configuration (see Negotiate).
+// The values it has must be valid.
 func CheckLocal(filterStr string) error {
 	_, kv, err := parseFilter(filterStr)
 	if err != nil {
@@ -130,48 +130,28 @@ func CheckLocal(filterStr string) error {
 	return err
 }
 
-// isPartial returns whether a local configuration has no cols, so that it can't be used on its own.
-func isPartial(filterStr string) bool {
-	_, kv, err := parseFilter(filterStr)
-	if err != nil {
-		return false
+// Negotiate determines the packet filter of a connection from the local and the peer's configuration, as the
+// listener does during the HSv5 handshake, the same way as libsrt:
+//
+// If the peer has no filter, no filter is used (the empty string is returned), even if there's a local one:
+// a listener doesn't impose its filter on a caller that doesn't ask for one.
+//
+// If only the peer has a filter, the peer's filter is used. It must be supported by this package.
+//
+// If both have a filter, they are merged: parameters set on only one side are taken over. If both sides set
+// the same parameter to different values, the configurations are incompatible. The merged configuration
+// must be supported by this package.
+func Negotiate(local, peer string) (string, error) {
+	if len(peer) == 0 {
+		return "", nil
 	}
 
-	_, ok := kv["cols"]
-
-	return !ok
-}
-
-// Negotiate merges the local and the peer's packet filter configuration, as the listener does during the HSv5 handshake.
-//
-// Parameters set on only one side are taken over.
-//
-// If both sides set the same parameter to different values, the configurations are incompatible.
-// The merged configuration must be supported by this package.
-//
-// If the peer has no filter, the local configuration is returned unchanged, unless it's partial (without
-// cols, e.g. just "fec"): a partial configuration only accepts and completes a peer's filter, so a peer
-// without a filter gets none (the empty string is returned). A listener with "fec" thus gives FEC to the
-// peers that ask for it and doesn't impose it on the others.
-//
-// If only the peer has a filter, no filter is used (the empty string is returned).
-func Negotiate(local, peer string) (string, error) {
-	if len(peer) == 0 || len(local) == 0 {
-		if len(local) != 0 {
-			if isPartial(local) {
-				if err := CheckLocal(local); err != nil {
-					return "", err
-				}
-
-				return "", nil
-			}
-
-			if _, err := ParseConfig(local); err != nil {
-				return "", err
-			}
+	if len(local) == 0 {
+		if _, err := ParseConfig(peer); err != nil {
+			return "", fmt.Errorf("peer: %w", err)
 		}
 
-		return local, nil
+		return peer, nil
 	}
 
 	localType, localKV, err := parseFilter(local)

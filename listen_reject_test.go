@@ -169,6 +169,16 @@ func TestListenRejections(t *testing.T) {
 			log:       `incompatible packet filter (local "fec,cols:10", peer "fec,cols:5")`,
 		},
 		{
+			name: "unsupported packet filter of the peer",
+			modify: func(cif *packet.CIFHandshake) {
+				cif.SRTHS.SRTFlags.PACKET_FILTER = true
+				cif.HasFilter = true
+				cif.PacketFilter = "fec,cols:10,rows:5"
+			},
+			rejection: REJ_FILTER,
+			log:       `incompatible packet filter (local "", peer "fec,cols:10,rows:5")`,
+		},
+		{
 			name:      "unsupported handshake version",
 			modify:    func(cif *packet.CIFHandshake) { cif.Version = 6 },
 			rejection: REJ_ROGUE,

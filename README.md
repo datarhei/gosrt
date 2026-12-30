@@ -85,8 +85,6 @@ Forward Error Correction (FEC) adds redundancy to the data stream, allowing the 
 
 GoSRT implements the row (one-dimensional) part of the built-in SRT FEC packet filter, based on the [SMPTE 2022-1-2007 standard](https://github.com/Haivision/srt/blob/master/docs/features/packet-filtering-and-fec.md). It is compatible with libsrt (v1.4 and later).
 
-A listener (or caller) may set only the filter type, `fec`, as libsrt recommends for a receiver: then the peer's configuration is used if the peer has one, and no filter otherwise. A server with mixed clients gives FEC to those that ask for it without imposing it on the others.
-
 You can enable FEC by providing a `PacketFilter` configuration string. The syntax is:
 `fec,cols:<N>[,rows:1][,layout:<even|staircase>][,arq:<always|onreq|never>]`
 
@@ -95,7 +93,13 @@ You can enable FEC by providing a `PacketFilter` configuration string. The synta
 - **`layout`**: Accepted for compatibility. It has no effect with row FEC.
 - **`arq`**: Accepted for compatibility. The GoSRT receiver always behaves as `always`: it reports losses right away, even if FEC is able to recover them.
 
-The filter is negotiated during the HSv5 handshake: parameters that are set on only one side are taken over from the other side. If both sides set a parameter to different values, the connection is rejected (`REJ_FILTER`). If only one side has configured a filter, the connection is established without FEC. The `PacketFilter` of a listener applies to all of its connections.
+The filter is negotiated during the HSv5 handshake, as in libsrt: the caller asks for a filter and the listener decides.
+
+- If the caller has no filter, the connection is established without FEC, even if the listener has one: a listener doesn't impose its filter.
+- If only the caller has a filter, the listener uses the caller's. If GoSRT doesn't support it (e.g. column FEC), the connection is rejected (`REJ_FILTER`).
+- If both have a filter, parameters that are set on only one side are taken over from the other side. If both sides set a parameter to different values, the connection is rejected (`REJ_FILTER`).
+
+A listener without a `PacketFilter` thus serves callers with and without FEC, with their parameters. A listener can also set only some parameters, or only the filter type, `fec` (without `cols`), as libsrt recommends for a receiver: they complete or have to match the caller's.
 
 ### Example
 
