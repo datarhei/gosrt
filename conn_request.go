@@ -300,9 +300,9 @@ func newConnRequest(ln *listener, p packet.Packet) *connRequest {
 				return nil
 			}
 
-			if len(peerFilter) != 0 && len(filter) == 0 {
+			if len(config.PacketFilter) != 0 && len(peerFilter) == 0 {
 				ln.log("handshake:recv:filter", func() string {
-					return fmt.Sprintf("peer requested packet filter %q, but none is configured. Continuing without packet filter", peerFilter)
+					return fmt.Sprintf("peer didn't request packet filter %q. Continuing without packet filter", config.PacketFilter)
 				})
 			}
 

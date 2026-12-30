@@ -388,6 +388,16 @@ func TestParseConfig(t *testing.T) {
 	}
 }
 
+func TestCheckLocal(t *testing.T) {
+	for _, s := range []string{"fec", "fec,arq:always", "fec,rows:1,layout:staircase", "fec,cols:10"} {
+		require.NoError(t, CheckLocal(s), s)
+	}
+
+	for _, s := range []string{"foo", "fec,rows:5", "fec,cols:1", "fec,layout:diagonal", "fec,"} {
+		require.Error(t, CheckLocal(s), s)
+	}
+}
+
 func TestNegotiate(t *testing.T) {
 	tests := []struct {
 		local, peer string
@@ -395,8 +405,13 @@ func TestNegotiate(t *testing.T) {
 		err         bool
 	}{
 		{"", "", "", false},
-		{"fec,cols:10", "", "fec,cols:10", false},
-		{"", "fec,cols:10", "", false},
+		// as libsrt: without a peer's filter, no filter is used; without a local one, the peer's
+		{"fec,cols:10", "", "", false},
+		{"", "fec,cols:10", "fec,cols:10", false},
+		{"", "fec,cols:10,rows:1,layout:staircase,arq:never", "fec,cols:10,rows:1,layout:staircase,arq:never", false},
+		{"", "fec,cols:10,rows:5", "", true}, // not supported
+		{"", "fec", "", true},                // no cols at all
+		{"", "foo,cols:10", "", true},
 		{"fec,cols:10", "fec,cols:10", "fec,cols:10", false},
 		{"fec,cols:10", "fec,cols:10,rows:1,layout:even", "fec,cols:10,rows:1,layout:even", false},
 		{"fec,cols:10,arq:always", "fec,rows:1", "fec,cols:10,rows:1,arq:always", false},
@@ -407,6 +422,10 @@ func TestNegotiate(t *testing.T) {
 		{"fec,cols:10", "foo,cols:10", "", true},
 		{"fec,cols:10", "fec,cols:10,cols:10", "", true},
 		{"fec,rows:1", "fec,rows:1", "", true}, // no cols at all
+		// a partial local configuration is completed by the peer's
+		{"fec", "", "", false},
+		{"fec", "fec,cols:10,rows:1", "fec,cols:10,rows:1", false},
+		{"fec,arq:always", "fec,cols:10", "fec,cols:10,arq:always", false},
 	}
 
 	for _, tc := range tests {

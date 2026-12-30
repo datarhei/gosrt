@@ -198,3 +198,12 @@ func TestLossMinTTLNotInURL(t *testing.T) {
 	config.LossMinTTL = 5
 	require.NotContains(t, config.MarshalQuery(), "lossminttl")
 }
+
+func TestValidatePartialPacketFilter(t *testing.T) {
+	config := DefaultConfig()
+	config.PacketFilter = "fec"
+	require.NoError(t, config.Validate(), "a receiver may set only the type")
+
+	config.PacketFilter = "fec,rows:5"
+	require.ErrorContains(t, config.Validate(), "PacketFilter")
+}

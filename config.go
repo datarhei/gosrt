@@ -799,7 +799,7 @@ func (c *Config) Validate() error {
 	}
 
 	if len(c.PacketFilter) != 0 {
-		if _, err := fec.ParseConfig(c.PacketFilter); err != nil {
+		if err := fec.CheckLocal(c.PacketFilter); err != nil {
 			return fmt.Errorf("config: PacketFilter %q is not supported: %w", c.PacketFilter, err)
 		}
 	}
