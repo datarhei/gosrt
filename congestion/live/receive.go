@@ -313,7 +313,11 @@ func (r *receiver) push(pkt packet.Packet, dropped bool) {
 	r.statistics.Byte += pktLen
 
 	//pkt.PktTsbpdTime = pkt.Timestamp + r.delay
-	if pkt.Header().RetransmittedPacketFlag {
+	if pkt.Header().Rebuilt {
+		// Rebuilt by the FEC filter: it carries the retransmitted flag, but nothing was retransmitted.
+		r.statistics.PktFilterSupply++
+		r.statistics.ByteFilterSupply += pktLen
+	} else if pkt.Header().RetransmittedPacketFlag {
 		r.statistics.PktRetrans++
 		r.statistics.ByteRetrans += pktLen
 

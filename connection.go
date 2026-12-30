@@ -147,23 +147,25 @@ func (r *rtt) NAKInterval() float64 {
 }
 
 type connStats struct {
-	headerSize        uint64
-	pktSentACK        uint64
-	pktRecvACK        uint64
-	pktSentACKACK     uint64
-	pktRecvACKACK     uint64
-	pktSentNAK        uint64
-	pktRecvNAK        uint64
-	pktSentKM         uint64
-	pktRecvKM         uint64
-	pktRecvUndecrypt  uint64
-	byteRecvUndecrypt uint64
-	pktRecvInvalid    uint64
-	pktSentKeepalive  uint64
-	pktRecvKeepalive  uint64
-	pktSentShutdown   uint64
-	pktRecvShutdown   uint64
-	mbpsLinkCapacity  float64
+	headerSize         uint64
+	pktSentACK         uint64
+	pktRecvACK         uint64
+	pktSentACKACK      uint64
+	pktRecvACKACK      uint64
+	pktSentNAK         uint64
+	pktRecvNAK         uint64
+	pktSentKM          uint64
+	pktRecvKM          uint64
+	pktSentFilterExtra uint64 // FEC control packets sent
+	pktRecvFilterExtra uint64 // FEC control packets received
+	pktRecvUndecrypt   uint64
+	byteRecvUndecrypt  uint64
+	pktRecvInvalid     uint64
+	pktSentKeepalive   uint64
+	pktRecvKeepalive   uint64
+	pktSentShutdown    uint64
+	pktRecvShutdown    uint64
+	mbpsLinkCapacity   float64
 }
 
 // Check if we implement the net.Conn interface
@@ -839,6 +841,9 @@ func (c *srtConn) pop(p packet.Packet) {
 			fecPkt.Header().Addr = c.remoteAddr
 			fecPkt.Header().LocalAddr = c.localAddr
 			c.log("fec:send:dump", func() string { return fecPkt.Dump() })
+			c.statisticsLock.Lock()
+			c.statistics.pktSentFilterExtra++
+			c.statisticsLock.Unlock()
 			c.onSend(fecPkt)
 			// FEC packets are never retransmitted
 			fecPkt.Decommission()
@@ -951,6 +956,10 @@ func (c *srtConn) handlePacket(p packet.Packet) {
 		}
 
 		c.log("connection:filter", func() string { return "processed FEC filter control packet" })
+
+		c.statisticsLock.Lock()
+		c.statistics.pktRecvFilterExtra++
+		c.statisticsLock.Unlock()
 
 		c.handleRecoveredPackets(c.fecRec.AddPacket(p))
 

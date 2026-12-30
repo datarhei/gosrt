@@ -217,6 +217,7 @@ func TestRoundTripRecoversEveryPosition(t *testing.T) {
 				require.Len(t, recovered, len(dropped), "isn=%d cols=%d drop=%d", isn, cols, drop)
 				for i := range dropped {
 					requireSamePacket(t, dropped[i], recovered[i])
+					require.True(t, recovered[i].Header().Rebuilt, "a rebuilt packet is marked as such")
 				}
 			}
 		}
