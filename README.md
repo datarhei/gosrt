@@ -96,6 +96,7 @@ You can enable FEC by providing a `PacketFilter` configuration string. The synta
 The filter is negotiated during the HSv5 handshake, as in libsrt: the caller asks for a filter and the listener decides.
 
 - If the caller has no filter, the connection is established without FEC, even if the listener has one: a listener doesn't impose its filter.
+- An HSv4 caller (libsrt before v1.3) can't ask for a filter, so its connection is established without FEC.
 - If only the caller has a filter, the listener uses the caller's. If GoSRT doesn't support it (e.g. column FEC), the connection is rejected (`REJ_FILTER`).
 - If both have a filter, parameters that are set on only one side are taken over from the other side. If both sides set a parameter to different values, the connection is rejected (`REJ_FILTER`).
 

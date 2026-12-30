@@ -233,6 +233,16 @@ func newConnRequest(ln *listener, p packet.Packet) *connRequest {
 
 				return nil
 			}
+
+			// An HSv4 caller can't ask for a packet filter, so we don't use ours: a listener doesn't impose its
+			// filter on a caller that doesn't ask for one. libsrt negotiates the filter only in the HSv5 handshake.
+			if len(config.PacketFilter) != 0 {
+				ln.log("handshake:recv:filter", func() string {
+					return fmt.Sprintf("HSv4 peer can't request packet filter %q. Continuing without packet filter", config.PacketFilter)
+				})
+
+				config.PacketFilter = ""
+			}
 		} else if cif.Version == 5 {
 			if cif.SRTHS == nil {
 				ln.log("handshake:recv:error", func() string { return "missing handshake extension" })

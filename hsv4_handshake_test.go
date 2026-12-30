@@ -1,9 +1,12 @@
 package srt
 
 import (
+	"bytes"
+	"net"
 	"sync"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/datarhei/gosrt/crypto"
 	"github.com/datarhei/gosrt/packet"
@@ -320,4 +323,85 @@ func TestHSv4DropThreshold(t *testing.T) {
 		c.Stats(&stats)
 		require.Equal(t, uint64(2000), stats.Instantaneous.MsSendTsbPdDelay)
 	})
+}
+
+// An HSv4 caller can't ask for a packet filter, so a listener with one doesn't use it, as libsrt, which negotiates
+// it only in the HSv5 handshake. The connection is established without a filter and answers the caller's HSREQ.
+func TestListenHSv4WithPacketFilter(t *testing.T) {
+	config := DefaultConfig()
+	config.PacketFilter = "fec,cols:10"
+
+	ln, err := Listen("srt", "127.0.0.1:6003", config)
+	require.NoError(t, err)
+	defer ln.Close()
+
+	accepted := make(chan *srtConn, 1)
+	go func() {
+		conn, _, err := ln.Accept(func(req ConnRequest) ConnType { return PUBLISH })
+		if err != nil {
+			return
+		}
+		accepted <- conn.(*srtConn)
+	}()
+
+	conn, err := net.Dial("udp", "127.0.0.1:6003")
+	require.NoError(t, err)
+	defer conn.Close()
+
+	conclusion := conclusionRequest(t, conn)
+	conclusion.Version = 4
+	conclusion.HasHS = false
+	conclusion.SRTHS = nil
+
+	response := sendHandshake(t, conn, conclusion, nil)
+	require.NotNil(t, response, "no conclusion response")
+	require.Equal(t, packet.HSTYPE_CONCLUSION, response.HandshakeType)
+	require.Equal(t, uint32(4), response.Version)
+
+	var server *srtConn
+	select {
+	case server = <-accepted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("not accepted")
+	}
+	defer server.Close()
+
+	require.Empty(t, server.config.PacketFilter)
+	require.Nil(t, server.fecRec)
+	require.Nil(t, server.fecGen)
+
+	// The HSREQ of the caller is answered with an HSRSP, instead of closing the connection
+	p := hsv4Response(t, packet.EXTTYPE_HSREQ, hsv4Request())
+	p.Header().DestinationSocketId = response.SRTSocketId
+
+	var buf bytes.Buffer
+	require.NoError(t, p.Marshal(&buf))
+	_, err = conn.Write(buf.Bytes())
+	require.NoError(t, err)
+
+	deadline := time.Now().Add(3 * time.Second)
+	data := make([]byte, MAX_MSS_SIZE)
+	for {
+		conn.SetReadDeadline(deadline)
+		n, err := conn.Read(data)
+		require.NoError(t, err, "no HSRSP")
+
+		p, err := packet.NewPacketFromData(conn.RemoteAddr(), data[:n])
+		require.NoError(t, err)
+
+		if !p.Header().IsControlPacket {
+			continue
+		}
+
+		require.NotEqual(t, packet.CTRLTYPE_SHUTDOWN, p.Header().ControlType, "connection closed: %v", server.CloseReason())
+
+		if p.Header().ControlType == packet.CTRLTYPE_USER && p.Header().SubType == packet.EXTTYPE_HSRSP {
+			cif := &packet.CIFHandshakeExtension{}
+			require.NoError(t, p.UnmarshalCIF(cif))
+			require.False(t, cif.SRTFlags.PACKET_FILTER)
+			break
+		}
+	}
+
+	require.NoError(t, server.CloseReason())
 }
