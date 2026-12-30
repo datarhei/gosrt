@@ -306,22 +306,27 @@ func (r *receiver) push(pkt packet.Packet, dropped bool) {
 
 	pktLen := pkt.Len()
 
-	r.rate.packets++
-	r.rate.bytes += pktLen
-
-	r.statistics.Pkt++
-	r.statistics.Byte += pktLen
-
 	//pkt.PktTsbpdTime = pkt.Timestamp + r.delay
 	if pkt.Header().Rebuilt {
-		// Rebuilt by the FEC filter: it carries the retransmitted flag, but nothing was retransmitted.
+		// Rebuilt by the FEC filter: it carries the retransmitted flag, but nothing was retransmitted, and it
+		// didn't come from the network. As in libsrt, which counts the received packets and their rate in
+		// processData for the packet from the network, before the filter, it's only counted as supplied by
+		// the filter (pktRcvFilterSupply).
 		r.statistics.PktFilterSupply++
 		r.statistics.ByteFilterSupply += pktLen
-	} else if pkt.Header().RetransmittedPacketFlag {
-		r.statistics.PktRetrans++
-		r.statistics.ByteRetrans += pktLen
+	} else {
+		r.rate.packets++
+		r.rate.bytes += pktLen
 
-		r.rate.bytesRetrans += pktLen
+		r.statistics.Pkt++
+		r.statistics.Byte += pktLen
+
+		if pkt.Header().RetransmittedPacketFlag {
+			r.statistics.PktRetrans++
+			r.statistics.ByteRetrans += pktLen
+
+			r.rate.bytesRetrans += pktLen
+		}
 	}
 
 	//  5.1.2. SRT's Default LiveCC Algorithm

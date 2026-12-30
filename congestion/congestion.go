@@ -159,7 +159,7 @@ type ReceiveStats struct {
 	ByteRetrans uint64
 
 	// The total number of DATA packets rebuilt by the packet filter (FEC), as libsrt's pktRcvFilterSupply. They are
-	// not counted in PktRetrans.
+	// not counted in Pkt and PktRetrans.
 	PktFilterSupply  uint64
 	ByteFilterSupply uint64
 

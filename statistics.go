@@ -21,8 +21,8 @@ type Statistics struct {
 }
 
 type StatisticsAccumulated struct {
-	PktSent             uint64 // The total number of sent DATA packets, including retransmitted packets
-	PktRecv             uint64 // The total number of received DATA packets, including retransmitted packets
+	PktSent             uint64 // The total number of sent DATA packets, including retransmitted packets and the control packets of the packet filter (FEC), as in libsrt
+	PktRecv             uint64 // The total number of received DATA packets, including retransmitted packets and the control packets of the packet filter (FEC), but not the packets it rebuilt, as in libsrt
 	PktSentUnique       uint64 // The total number of unique DATA packets sent by the SRT sender
 	PktRecvUnique       uint64 // The total number of unique original, retransmitted or recovered by the packet filter DATA packets received in time, decrypted without errors and, as a result, scheduled for delivery to the upstream application by the SRT receiver.
 	PktSendLoss         uint64 // The total number of DATA packets that the receiver reported as lost (NAK), as in libsrt. Packets that the sender drops because they're too late are counted in PktSendDrop only
@@ -71,8 +71,8 @@ type StatisticsAccumulated struct {
 type StatisticsInterval struct {
 	MsInterval uint64 // Length of the interval, in milliseconds
 
-	PktSent        uint64 // Number of sent DATA packets, including retransmitted packets
-	PktRecv        uint64 // Number of received DATA packets, including retransmitted packets
+	PktSent        uint64 // Number of sent DATA packets, including retransmitted packets and the control packets of the packet filter (FEC), as in libsrt
+	PktRecv        uint64 // Number of received DATA packets, including retransmitted packets and the control packets of the packet filter (FEC), but not the packets it rebuilt, as in libsrt
 	PktSentUnique  uint64 // Number of unique DATA packets sent by the SRT sender
 	PktRecvUnique  uint64 // Number of unique original, retransmitted or recovered by the packet filter DATA packets received in time, decrypted without errors and, as a result, scheduled for delivery to the upstream application by the SRT receiver.
 	PktSendLoss    uint64 // Number of DATA packets that the receiver reported as lost, see StatisticsAccumulated.PktSendLoss
@@ -166,8 +166,8 @@ func (c *srtConn) Stats(s *Statistics) {
 
 	// Accumulated
 	s.Accumulated = StatisticsAccumulated{
-		PktSent:             send.Pkt,
-		PktRecv:             recv.Pkt,
+		PktSent:             send.Pkt + c.statistics.pktSentFilterExtra,
+		PktRecv:             recv.Pkt + c.statistics.pktRecvFilterExtra,
 		PktSentUnique:       send.PktUnique,
 		PktRecvUnique:       recv.PktUnique,
 		PktSendLoss:         send.PktLoss,
@@ -195,8 +195,8 @@ func (c *srtConn) Stats(s *Statistics) {
 		PktRecvBufferFull:   recv.PktBufferFull,
 		PktRecvDuplicate:    recv.PktDuplicate,
 		PktRecvQueueFull:    c.pktRecvQueueFull.Load(),
-		ByteSent:            send.Byte + (send.Pkt * c.statistics.headerSize),
-		ByteRecv:            recv.Byte + (recv.Pkt * c.statistics.headerSize),
+		ByteSent:            send.Byte + c.statistics.byteSentFilterExtra + ((send.Pkt + c.statistics.pktSentFilterExtra) * c.statistics.headerSize),
+		ByteRecv:            recv.Byte + c.statistics.byteRecvFilterExtra + ((recv.Pkt + c.statistics.pktRecvFilterExtra) * c.statistics.headerSize),
 		ByteSentUnique:      send.ByteUnique + (send.PktUnique * c.statistics.headerSize),
 		ByteRecvUnique:      recv.ByteUnique + (recv.PktUnique * c.statistics.headerSize),
 		ByteRecvLoss:        recv.ByteLoss + (recv.PktLoss * c.statistics.headerSize),

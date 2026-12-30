@@ -49,6 +49,10 @@ func TestRecvCountsRebuiltPacketsApartFromRetransmits(t *testing.T) {
 	require.Equal(t, uint64(1), s.PktRetrans)
 	require.Equal(t, uint64(1), s.PktFilterSupply)
 	require.Equal(t, uint64(100), s.ByteFilterSupply)
+
+	// As in libsrt, only the packets from the network are counted as received
+	require.Equal(t, uint64(4), s.Pkt)
+	require.Equal(t, uint64(400), s.Byte)
 }
 
 func TestRecvSequence(t *testing.T) {
