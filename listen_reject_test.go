@@ -173,10 +173,10 @@ func TestListenRejections(t *testing.T) {
 			modify: func(cif *packet.CIFHandshake) {
 				cif.SRTHS.SRTFlags.PACKET_FILTER = true
 				cif.HasFilter = true
-				cif.PacketFilter = "fec,cols:10,rows:5"
+				cif.PacketFilter = "fec,cols:300,rows:5"
 			},
 			rejection: REJ_FILTER,
-			log:       `incompatible packet filter (local "", peer "fec,cols:10,rows:5")`,
+			log:       `incompatible packet filter (local "", peer "fec,cols:300,rows:5")`,
 		},
 		{
 			name:      "unsupported handshake version",

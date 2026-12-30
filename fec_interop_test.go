@@ -96,13 +96,17 @@ func requireSrtLiveTransmit(t *testing.T) string {
 	return path
 }
 
-func runLibsrtPublisherToGoSRT(t *testing.T, filter string, proxyPort, listenPort int, n int) interopResult {
+func runLibsrtPublisherToGoSRT(t *testing.T, filter string, dropRate, burst int, proxyPort, listenPort int, n int) interopResult {
 	slt := requireSrtLiveTransmit(t)
 
 	proxy := &LossyProxy{
 		delay:                100 * time.Millisecond,
-		dropRate:             15,
+		dropRate:             dropRate,
+		burst:                burst,
 		dropOriginalDataOnly: true,
+		// With bursts, the FEC is tested, not reordering: a libsrt receiver with the even layout misses the
+		// column FEC packets that arrive after the next matrix began.
+		inOrder: burst > 1,
 	}
 	err := proxy.Start(fmt.Sprintf("127.0.0.1:%d", proxyPort), fmt.Sprintf("127.0.0.1:%d", listenPort))
 	require.NoError(t, err)
@@ -213,13 +217,17 @@ func runLibsrtPublisherToGoSRT(t *testing.T, filter string, proxyPort, listenPor
 	return checkInteropChunks(chunks, n)
 }
 
-func runGoSRTToLibsrtSubscriber(t *testing.T, filter string, proxyPort, listenPort int, n int) interopResult {
+func runGoSRTToLibsrtSubscriber(t *testing.T, filter string, dropRate, burst int, proxyPort, listenPort int, n int) interopResult {
 	slt := requireSrtLiveTransmit(t)
 
 	proxy := &LossyProxy{
 		delay:                100 * time.Millisecond,
-		dropRate:             15,
+		dropRate:             dropRate,
+		burst:                burst,
 		dropOriginalDataOnly: true,
+		// With bursts, the FEC is tested, not reordering: a libsrt receiver with the even layout misses the
+		// column FEC packets that arrive after the next matrix began.
+		inOrder: burst > 1,
 	}
 	err := proxy.Start(fmt.Sprintf("127.0.0.1:%d", proxyPort), fmt.Sprintf("127.0.0.1:%d", listenPort))
 	require.NoError(t, err)
@@ -308,11 +316,11 @@ func TestFECInteropLibsrtPublisher(t *testing.T) {
 	n := 500
 
 	// Without FEC, packets are lost. This proves that the test setup needs FEC.
-	res := runLibsrtPublisherToGoSRT(t, "", 6301, 6302, n)
+	res := runLibsrtPublisherToGoSRT(t, "", 15, 1, 6301, 6302, n)
 	t.Logf("without FEC: received %d/%d, corrupted %d, missing %d", res.received, n, res.corrupted, len(res.missing))
 	require.NotEmpty(t, res.missing, "expected losses without FEC")
 
-	res = runLibsrtPublisherToGoSRT(t, "fec,cols:10", 6303, 6304, n)
+	res = runLibsrtPublisherToGoSRT(t, "fec,cols:10", 15, 1, 6303, 6304, n)
 	t.Logf("with FEC: received %d/%d, corrupted %d, missing %v", res.received, n, res.corrupted, res.missing)
 	require.Equal(t, 0, res.corrupted)
 	require.Empty(t, res.missing)
@@ -321,12 +329,44 @@ func TestFECInteropLibsrtPublisher(t *testing.T) {
 func TestFECInteropLibsrtSubscriber(t *testing.T) {
 	n := 500
 
-	res := runGoSRTToLibsrtSubscriber(t, "", 6311, 6312, n)
+	res := runGoSRTToLibsrtSubscriber(t, "", 15, 1, 6311, 6312, n)
 	t.Logf("without FEC: received %d/%d, corrupted %d, missing %d", res.received, n, res.corrupted, len(res.missing))
 	require.NotEmpty(t, res.missing, "expected losses without FEC")
 
-	res = runGoSRTToLibsrtSubscriber(t, "fec,cols:10", 6313, 6314, n)
+	res = runGoSRTToLibsrtSubscriber(t, "fec,cols:10", 15, 1, 6313, 6314, n)
 	t.Logf("with FEC: received %d/%d, corrupted %d, missing %v", res.received, n, res.corrupted, res.missing)
 	require.Equal(t, 0, res.corrupted)
 	require.Empty(t, res.missing)
+}
+
+// Losses in bursts, e.g. of a cellular link: row FEC can't recover more than one loss per row, 2D FEC
+// recovers bursts of up to cols packets with the columns.
+func TestFECInteropLibsrtPublisherBursts(t *testing.T) {
+	n := 480 // the last burst is followed by enough packets to complete its columns
+
+	res := runLibsrtPublisherToGoSRT(t, "fec,cols:5", 50, 4, 6341, 6342, n)
+	t.Logf("with row FEC: received %d/%d, corrupted %d, missing %d", res.received, n, res.corrupted, len(res.missing))
+	require.NotEmpty(t, res.missing, "expected losses with row FEC")
+
+	for i, filter := range []string{"fec,cols:5,rows:5", "fec,cols:5,rows:5,layout:even", "fec,cols:5,rows:-5"} {
+		res = runLibsrtPublisherToGoSRT(t, filter, 50, 4, 6343+2*i, 6344+2*i, n)
+		t.Logf("with %s: received %d/%d, corrupted %d, missing %v", filter, res.received, n, res.corrupted, res.missing)
+		require.Equal(t, 0, res.corrupted, filter)
+		require.Empty(t, res.missing, filter)
+	}
+}
+
+func TestFECInteropLibsrtSubscriberBursts(t *testing.T) {
+	n := 480 // the last burst is followed by enough packets to complete its columns
+
+	res := runGoSRTToLibsrtSubscriber(t, "fec,cols:5", 50, 4, 6351, 6352, n)
+	t.Logf("with row FEC: received %d/%d, corrupted %d, missing %d", res.received, n, res.corrupted, len(res.missing))
+	require.NotEmpty(t, res.missing, "expected losses with row FEC")
+
+	for i, filter := range []string{"fec,cols:5,rows:5", "fec,cols:5,rows:5,layout:even", "fec,cols:5,rows:-5"} {
+		res = runGoSRTToLibsrtSubscriber(t, filter, 50, 4, 6353+2*i, 6354+2*i, n)
+		t.Logf("with %s: received %d/%d, corrupted %d, missing %v", filter, res.received, n, res.corrupted, res.missing)
+		require.Equal(t, 0, res.corrupted, filter)
+		require.Empty(t, res.missing, filter)
+	}
 }
