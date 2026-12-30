@@ -171,6 +171,27 @@ func TestValidateLossMinTTL(t *testing.T) {
 	require.ErrorContains(t, config.Validate(), "LossMinTTL")
 }
 
+func TestValidateLossMaxDelay(t *testing.T) {
+	config := DefaultConfig()
+	config.LossMaxTTL = 50
+	config.LossMaxDelay = 150 * time.Millisecond
+	require.NoError(t, config.Validate())
+
+	config.LossMaxDelay = -time.Millisecond
+	require.ErrorContains(t, config.Validate(), "LossMaxDelay")
+
+	config.LossMaxTTL = 0
+	config.LossMaxDelay = 150 * time.Millisecond
+	require.ErrorContains(t, config.Validate(), "LossMaxDelay")
+}
+
+func TestLossMaxDelayNotInURL(t *testing.T) {
+	config := DefaultConfig()
+	config.LossMaxTTL = 50
+	config.LossMaxDelay = 150 * time.Millisecond
+	require.NotContains(t, config.MarshalQuery(), "lossmaxdelay")
+}
+
 func TestLossMinTTLNotInURL(t *testing.T) {
 	config := DefaultConfig()
 	config.LossMaxTTL = 10

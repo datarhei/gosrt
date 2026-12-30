@@ -78,3 +78,57 @@ func TestConnectionPassesRTTToReceiver(t *testing.T) {
 	require.Greater(t, after, 700*time.Millisecond, "not before the gap is close to its deadline")
 	require.Less(t, after, 1500*time.Millisecond)
 }
+
+// The connection passes LossMaxDelay on to the receiver: a gap within the reorder tolerance is reported once
+// it's that old, long before its deadline.
+func TestConnectionPassesLossMaxDelayToReceiver(t *testing.T) {
+	const tsbpdDelay = 2 * time.Second
+
+	start := time.Now()
+	addr, _ := net.ResolveUDPAddr("udp", "127.0.0.1:6000")
+
+	config := DefaultConfig()
+	config.LossMaxTTL = 50
+	config.LossMinTTL = 50
+	config.LossMaxDelay = 200 * time.Millisecond
+
+	var nakSent atomic.Int64 // time.Since(start) in microseconds, 0 = none
+	c := newSRTConn(srtConnConfig{
+		version:                     5,
+		isCaller:                    true,
+		localAddr:                   addr,
+		remoteAddr:                  addr,
+		config:                      config,
+		start:                       start,
+		socketId:                    1,
+		peerSocketId:                2,
+		tsbpdDelay:                  uint64(tsbpdDelay.Microseconds()),
+		peerTsbpdDelay:              uint64(tsbpdDelay.Microseconds()),
+		initialPacketSequenceNumber: circular.New(0, packet.MAX_SEQUENCENUMBER),
+		onSend: func(p packet.Packet) {
+			if p.Header().IsControlPacket && p.Header().ControlType == packet.CTRLTYPE_NAK {
+				nakSent.CompareAndSwap(0, time.Since(start).Microseconds())
+			}
+		},
+		logger: NewLogger(nil),
+	})
+	t.Cleanup(func() { c.Close() })
+
+	// Packet 1 is lost; packet 0 is due 2 s after it was sent.
+	sent := time.Since(start)
+	for _, seq := range []uint32{0, 2} {
+		p := packet.NewPacket(addr)
+		p.Header().PacketSequenceNumber = circular.New(seq, packet.MAX_SEQUENCENUMBER)
+		p.Header().MessageNumber = 1
+		p.Header().Timestamp = uint32(sent.Microseconds())
+		p.SetData([]byte("payload"))
+		c.handlePacket(p)
+	}
+
+	// Reported after about 200 ms. Without LossMaxDelay, only the deadline check would report it, about
+	// 1.88 s after it was sent (the receiver's initial RTT is 100 ms).
+	require.Eventually(t, func() bool { return nakSent.Load() != 0 }, time.Second, 5*time.Millisecond)
+	after := time.Duration(nakSent.Load())*time.Microsecond - sent
+	require.Greater(t, after, 150*time.Millisecond, "not before the gap is 200 ms old")
+	require.Less(t, after, 500*time.Millisecond)
+}
