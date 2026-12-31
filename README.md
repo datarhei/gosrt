@@ -694,9 +694,11 @@ E.g. run the server with `docker run -it --rm -p 6001:6001/udp srt srt-server -a
 
 The following API is deprecated and will be removed in v1.0. Until then it keeps working, but new code shouldn't use it.
 
-| Deprecated                         | Since  | Replacement                                                                                                                |
-| ---------------------------------- | ------ | -------------------------------------------------------------------------------------------------------------------------- |
-| `Listener.Accept(AcceptFunc)`      | v0.7.0 | `Listener.Accept2()`, then `ConnRequest.Accept()` or `ConnRequest.Reject()`, see the [Listener example](#listener-example) |
-| `ConnRequest.SetRejectionReason()` | v0.7.0 | `ConnRequest.Reject()` with the reason                                                                                     |
+| Deprecated                         | Since   | Replacement                                                                                                                |
+| ---------------------------------- | ------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `Listener.Accept(AcceptFunc)`      | v0.7.0  | `Listener.Accept2()`, then `ConnRequest.Accept()` or `ConnRequest.Reject()`, see the [Listener example](#listener-example) |
+| `ConnRequest.SetRejectionReason()` | v0.7.0  | `ConnRequest.Reject()` with the reason                                                                                     |
+| `packet.CRTLTYPE_DROPREQ`          | v0.17.0 | `packet.CTRLTYPE_DROPREQ`                                                                                                  |
+| `packet.CRTLTYPE_PEERERROR`        | v0.17.0 | `packet.CTRLTYPE_PEERERROR`                                                                                                |
 
 In v1.0, `Listener.Accept2()` will be renamed to `Listener.Accept()`, which replaces the deprecated one. Code that uses `Accept2()` then only has to be renamed.

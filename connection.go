@@ -924,7 +924,7 @@ func (c *srtConn) handlePacket(p packet.Packet) {
 			c.handleShutdown(p)
 		} else if header.ControlType == packet.CTRLTYPE_NAK {
 			c.handleNAK(p)
-		} else if header.ControlType == packet.CRTLTYPE_DROPREQ {
+		} else if header.ControlType == packet.CTRLTYPE_DROPREQ {
 			c.handleDropReq(p)
 		} else if header.ControlType == packet.CTRLTYPE_ACK {
 			c.handleACK(p)
@@ -1796,7 +1796,7 @@ func (c *srtConn) sendDropRequest(first, last circular.Number) {
 
 	p.Header().IsControlPacket = true
 
-	p.Header().ControlType = packet.CRTLTYPE_DROPREQ
+	p.Header().ControlType = packet.CTRLTYPE_DROPREQ
 	p.Header().TypeSpecific = 0 // the message number
 	p.Header().Timestamp = c.getTimestampForPacket()
 

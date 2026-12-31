@@ -21,6 +21,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A connection has separate keys for sending and receiving, as libsrt: a key material request of the peer changes the keys it receives with, its own key refresh the keys it sends with. Before, the sender switched to the peer's new key, so it didn't follow its own `KMRefreshRate` anymore (#216).
 - `crypto.Crypto` has a new method `Clone` (breaking change for other implementations of the interface) (#216).
 
+### Deprecated
+
+- `packet.CRTLTYPE_DROPREQ` and `packet.CRTLTYPE_PEERERROR` are misspelled. Use `packet.CTRLTYPE_DROPREQ` and `packet.CTRLTYPE_PEERERROR` instead, which have the same values. The old names will be removed in v1.0.
+
 ### Fixed
 
 - Accept a handshake extension message (HSREQ, HSRSP) that is longer than 12 bytes, as libsrt does. The development version of libsrt 1.6 appends its instance ID, and connections to and from it failed (#206).

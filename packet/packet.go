@@ -30,9 +30,17 @@ const (
 	CTRLTYPE_WARN      CtrlType = 0x0004 // unimplemented, receiver->sender
 	CTRLTYPE_SHUTDOWN  CtrlType = 0x0005
 	CTRLTYPE_ACKACK    CtrlType = 0x0006
-	CRTLTYPE_DROPREQ   CtrlType = 0x0007 // sender->receiver
-	CRTLTYPE_PEERERROR CtrlType = 0x0008 // unimplemented, receiver->sender (only for file transfers)
+	CTRLTYPE_DROPREQ   CtrlType = 0x0007 // sender->receiver
+	CTRLTYPE_PEERERROR CtrlType = 0x0008 // unimplemented, receiver->sender (only for file transfers)
 	CTRLTYPE_USER      CtrlType = 0x7FFF
+)
+
+const (
+	// Deprecated: misspelled, use CTRLTYPE_DROPREQ.
+	CRTLTYPE_DROPREQ = CTRLTYPE_DROPREQ
+
+	// Deprecated: misspelled, use CTRLTYPE_PEERERROR.
+	CRTLTYPE_PEERERROR = CTRLTYPE_PEERERROR
 )
 
 func (h CtrlType) String() string {
@@ -51,9 +59,9 @@ func (h CtrlType) String() string {
 		return "SHUTDOWN"
 	case CTRLTYPE_ACKACK:
 		return "ACKACK"
-	case CRTLTYPE_DROPREQ:
+	case CTRLTYPE_DROPREQ:
 		return "DROPREQ"
-	case CRTLTYPE_PEERERROR:
+	case CTRLTYPE_PEERERROR:
 		return "PEERERROR"
 	case CTRLTYPE_USER:
 		return "USER"

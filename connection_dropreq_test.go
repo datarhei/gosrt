@@ -86,7 +86,7 @@ func TestDropRequestMalformedDoesNotChangeReceiver(t *testing.T) {
 	} {
 		p := packet.NewPacket(nil)
 		p.Header().IsControlPacket = true
-		p.Header().ControlType = packet.CRTLTYPE_DROPREQ
+		p.Header().ControlType = packet.CTRLTYPE_DROPREQ
 		p.SetData(data)
 		c.handlePacket(p)
 		recv.Tick(20)
@@ -132,7 +132,7 @@ func TestDropRequestUDPDeliveryAndNAKSuppression(t *testing.T) {
 	require.Positive(t, before.Accumulated.PktSentNAK)
 	p := packet.NewPacket(nil)
 	p.Header().IsControlPacket = true
-	p.Header().ControlType = packet.CRTLTYPE_DROPREQ
+	p.Header().ControlType = packet.CTRLTYPE_DROPREQ
 	p.Header().TypeSpecific = 0
 	var payload [8]byte
 	binary.BigEndian.PutUint32(payload[:4], initial.Inc().Val())

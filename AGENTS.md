@@ -83,5 +83,4 @@ The API needs a clean-up before 1.0:
 - Errors and close reasons: return `io.EOF` only for a graceful close by the peer (as the `io` package requires, unwrapped), and wrapped errors for everything else (like `net.ErrClosed`), then decide whether `CloseReason()` stays.
 - Remove the deprecated API (see "Deprecations" in the README), and rename `Listener.Accept2` to `Accept`.
 - `Config` fields that are accepted but have no effect (`SendBufferSize`, `GroupConnect`, `IPv6Only`, `MessageAPI`, and others).
-- Misspelled constants in package `packet` (`CRTLTYPE_DROPREQ`, `CRTLTYPE_PEERERROR`).
 - The optional interfaces in package `congestion` could become part of the main interfaces.
