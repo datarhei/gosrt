@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [v0.17.0] - 2026-12-31
+
+Upgrade notes:
+
+- `PktSent`/`ByteSent` and `PktRecv`/`ByteRecv` include the control packets of the packet filter (FEC), and `PktRecv`/`ByteRecv` don't include the packets it rebuilt anymore (see `PktRecvFilterSupply`). With FEC, monitoring that relies on the old meaning has to be adjusted.
+- A listener with a `PacketFilter` doesn't impose it on a caller without one anymore: the connection is established without FEC instead of being closed, as in libsrt.
+- A connection has separate keys for sending and receiving. Own implementations of `crypto.Crypto` need the new method `Clone`.
+- `packet.CRTLTYPE_DROPREQ` and `packet.CRTLTYPE_PEERERROR` are deprecated, use `packet.CTRLTYPE_DROPREQ` and `packet.CTRLTYPE_PEERERROR`.
+
 ### Added
 
 - `Config.LossMaxDelay`, a max. age for a gap within the reorder tolerance: a gap is reported with a NAK once it's this old, even if fewer packets than the tolerance (`LossMaxTTL`) followed it. The tolerance counts packets, so in time it's short at a high packet rate and long at a low one, while the delay between the paths of a bonded sender is a time; this bounds it in time, whatever the rate. 0 (the default) means no limit. `Config.Validate` requires `LossMaxTTL` > 0 with it. It's not a libsrt option, so it can only be set in the config, not in an SRT URL (#207).
@@ -497,7 +506,8 @@ Upgrade notes:
 - Topic-based logging via `NewLogger`.
 - Example client and server in contrib/client and contrib/server.
 
-[Unreleased]: https://github.com/datarhei/gosrt/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/datarhei/gosrt/compare/v0.17.0...HEAD
+[v0.17.0]: https://github.com/datarhei/gosrt/compare/v0.16.0...v0.17.0
 [v0.16.0]: https://github.com/datarhei/gosrt/compare/v0.15.0...v0.16.0
 [v0.15.0]: https://github.com/datarhei/gosrt/compare/v0.14.0...v0.15.0
 [v0.14.0]: https://github.com/datarhei/gosrt/compare/v0.13.0...v0.14.0
