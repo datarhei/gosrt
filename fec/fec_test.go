@@ -260,7 +260,7 @@ func TestReconstructorTwoLostThenRetransmission(t *testing.T) {
 	requireSamePacket(t, out[2], recovered[0])
 }
 
-// Column FEC packets (2D FEC) must not be used as row packets, otherwise wrong data is rebuilt.
+// Column FEC packets must not be used as row packets, otherwise wrong data is rebuilt. Without columns configured, they are ignored.
 func TestReconstructorIgnoresColumnPackets(t *testing.T) {
 	cfg := mustParse(t, "fec,cols:4")
 	rnd := rand.New(rand.NewSource(4))
@@ -344,16 +344,19 @@ func TestReconstructorHistoryIsBounded(t *testing.T) {
 		}
 	}
 
-	require.LessOrEqual(t, uint32(len(r.packets)+len(r.controls)), 2*r.history+1)
+	require.LessOrEqual(t, uint32(len(r.packets)+len(r.rows)+len(r.columns)), 2*r.history+1)
 }
 
 func TestParseConfig(t *testing.T) {
 	valid := map[string]Config{
-		"fec,cols:10":                              {Cols: 10, Rows: 1, Layout: "even", ARQ: "always"},
-		"FEC,cols:2,rows:1":                        {Cols: 2, Rows: 1, Layout: "even", ARQ: "always"},
+		"fec,cols:10":                              {Cols: 10, Rows: 1, Layout: "staircase", ARQ: "always"},
+		"FEC,cols:2,rows:1":                        {Cols: 2, Rows: 1, Layout: "staircase", ARQ: "always"},
 		"fec,cols:1024,rows:1,layout:staircase":    {Cols: 1024, Rows: 1, Layout: "staircase", ARQ: "always"},
 		"fec,cols:5,rows:1,layout:even,arq:always": {Cols: 5, Rows: 1, Layout: "even", ARQ: "always"},
-		"fec, cols:5 ,rows: 1":                     {Cols: 5, Rows: 1, Layout: "even", ARQ: "always"},
+		"fec, cols:5 ,rows: 1":                     {Cols: 5, Rows: 1, Layout: "staircase", ARQ: "always"},
+		"fec,cols:10,rows:5":                       {Cols: 10, Rows: 5, Layout: "staircase", ARQ: "always"},
+		"fec,cols:10,rows:-5,layout:even":          {Cols: 10, Rows: -5, Layout: "even", ARQ: "always"},
+		"fec,cols:255,rows:16":                     {Cols: 255, Rows: 16, Layout: "staircase", ARQ: "always"},
 	}
 
 	for s, want := range valid {
@@ -370,9 +373,12 @@ func TestParseConfig(t *testing.T) {
 		"fec,cols:1",
 		"fec,cols:1025",
 		"fec,cols:abc",
-		"fec,cols:10,rows:2",  // 2D FEC is not supported
-		"fec,cols:10,rows:5",  // 2D FEC is not supported
-		"fec,cols:10,rows:-5", // column-only FEC is not supported
+		"fec,cols:10,rows:0",
+		"fec,cols:10,rows:-1",
+		"fec,cols:256,rows:2",  // the column index is one byte
+		"fec,cols:100,rows:41", // more than MaxMatrix packets
+		"fec,cols:2,rows:-9223372036854775808",
+		"fec,cols:2,rows:9223372036854775807",
 		"fec,cols:10,arq:foo",
 		"fec,cols:10,layout:foo",
 		"fec,cols:10,cols:10",
@@ -393,7 +399,7 @@ func TestCheckLocal(t *testing.T) {
 		require.NoError(t, CheckLocal(s), s)
 	}
 
-	for _, s := range []string{"foo", "fec,rows:5", "fec,cols:1", "fec,layout:diagonal", "fec,"} {
+	for _, s := range []string{"foo", "fec,rows:0", "fec,rows:-1", "fec,cols:1", "fec,layout:diagonal", "fec,"} {
 		require.Error(t, CheckLocal(s), s)
 	}
 }
@@ -409,14 +415,14 @@ func TestNegotiate(t *testing.T) {
 		{"fec,cols:10", "", "", false},
 		{"", "fec,cols:10", "fec,cols:10", false},
 		{"", "fec,cols:10,rows:1,layout:staircase,arq:never", "fec,cols:10,rows:1,layout:staircase,arq:never", false},
-		{"", "fec,cols:10,rows:5", "", true}, // not supported
-		{"", "fec", "", true},                // no cols at all
+		{"", "fec,cols:300,rows:5", "", true}, // not supported
+		{"", "fec", "", true},                 // no cols at all
 		{"", "foo,cols:10", "", true},
 		{"fec,cols:10", "fec,cols:10", "fec,cols:10", false},
 		{"fec,cols:10", "fec,cols:10,rows:1,layout:even", "fec,cols:10,rows:1,layout:even", false},
 		{"fec,cols:10,arq:always", "fec,rows:1", "fec,cols:10,rows:1,arq:always", false},
 		{"fec,cols:10", "fec,cols:20", "", true},
-		{"fec,cols:10", "fec,cols:10,rows:5", "", true},
+		{"fec,cols:10", "fec,cols:10,rows:-1", "", true},
 		{"fec,cols:10", "fec,arq:onreq,cols:10,layout:staircase,rows:1", "fec,cols:10,rows:1,layout:staircase,arq:onreq", false},
 		{"fec,cols:10,arq:always", "fec,cols:10,arq:onreq", "", true},
 		{"fec,cols:10", "foo,cols:10", "", true},

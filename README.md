@@ -83,21 +83,28 @@ In the `contrib/client` directory you'll find a complete example of a SRT client
 
 Forward Error Correction (FEC) adds redundancy to the data stream, allowing the receiver to rebuild lost packets without needing them to be retransmitted. This is especially useful in high-latency or extremely lossy networks (such as satellite or microwave links) where traditional ARQ (retransmission) would take too long or be inefficient.
 
-GoSRT implements the row (one-dimensional) part of the built-in SRT FEC packet filter, based on the [SMPTE 2022-1-2007 standard](https://github.com/Haivision/srt/blob/master/docs/features/packet-filtering-and-fec.md). It is compatible with libsrt (v1.4 and later).
+GoSRT implements the built-in SRT FEC packet filter, with rows, columns or both (2D), based on the [SMPTE 2022-1-2007 standard](https://github.com/Haivision/srt/blob/master/docs/features/packet-filtering-and-fec.md). It is compatible with libsrt (v1.4 and later).
 
 You can enable FEC by providing a `PacketFilter` configuration string. The syntax is:
-`fec,cols:<N>[,rows:1][,layout:<even|staircase>][,arq:<always|onreq|never>]`
+`fec,cols:<N>[,rows:<M>][,layout:<even|staircase>][,arq:<always|onreq|never>]`
 
-- **`cols`** (required): The number of data packets in a row. An FEC packet is sent after each row. Must be between 2 and 1024.
-- **`rows`**: Only `1` (row FEC) is supported. Column (2D) FEC is rejected, and column FEC packets from a peer are ignored.
-- **`layout`**: Accepted for compatibility. It has no effect with row FEC.
+- **`cols`** (required): The number of data packets in a row. An FEC packet is sent after each row. Must be between 2 and 1024, at most 255 with columns.
+- **`rows`**: The number of rows of a matrix, the size of a column. An FEC packet is sent after each column.
+  - `1` (the default): row FEC only.
+  - `M` >= 2: row and column FEC (2D).
+  - `-M` (M >= 2): column FEC only, no row FEC packets.
+
+  With columns, a matrix has at most 4096 packets (`cols` × `M`).
+- **`layout`**: The arrangement of the columns. With `even`, all the columns of a matrix start in its first row, so their FEC packets are sent together after its last row. With `staircase` (the default, as in libsrt), column `c` starts in row `c % M`, so their FEC packets are spread. It has no effect with row FEC only. A libsrt receiver with `even` misses the column FEC packets that arrive after the next matrix began, e.g. when the packets are reordered on the way.
 - **`arq`**: Accepted for compatibility. The GoSRT receiver always behaves as `always`: it reports losses right away, even if FEC is able to recover them.
+
+A row FEC packet recovers one lost packet of its row, a column FEC packet one of its column. Packets rebuilt from a row are used for their column and vice versa. Losses come in bursts on many links (e.g. cellular): row FEC can't recover more than one per row, columns recover a burst of up to `cols` packets. A column takes `cols` × `M` packets, so the latency has to cover the time of a matrix, e.g. at 5 Mbit/s (about 470 packets/s) 50 packets take about 105 ms. The overhead is 1/`cols` for the rows and 1/`M` for the columns.
 
 The filter is negotiated during the HSv5 handshake, as in libsrt: the caller asks for a filter and the listener decides.
 
 - If the caller has no filter, the connection is established without FEC, even if the listener has one: a listener doesn't impose its filter.
 - An HSv4 caller (libsrt before v1.3) can't ask for a filter, so its connection is established without FEC.
-- If only the caller has a filter, the listener uses the caller's. If GoSRT doesn't support it (e.g. column FEC), the connection is rejected (`REJ_FILTER`).
+- If only the caller has a filter, the listener uses the caller's. If GoSRT doesn't support it (e.g. a matrix of more than 4096 packets), the connection is rejected (`REJ_FILTER`).
 - If both have a filter, parameters that are set on only one side are taken over from the other side. If both sides set a parameter to different values, the connection is rejected (`REJ_FILTER`).
 
 A listener without a `PacketFilter` thus serves callers with and without FEC, with their parameters. A listener can also set only some parameters, or only the filter type, `fec` (without `cols`), as libsrt recommends for a receiver: they complete or have to match the caller's.
@@ -112,6 +119,10 @@ config := srt.DefaultConfig()
 // Enable row FEC with 5 columns.
 // This means for every 5 data packets, 1 redundant FEC packet is sent.
 config.PacketFilter = "fec,cols:5"
+
+// Or 2D FEC with a matrix of 10 columns and 5 rows: an FEC packet for every row of 10 packets and for
+// every column of 5 packets. It recovers bursts of up to 10 lost packets.
+// config.PacketFilter = "fec,cols:10,rows:5"
 
 conn, err := srt.Dial("srt", "golang.org:6000", config)
 if err != nil {

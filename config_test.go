@@ -204,6 +204,6 @@ func TestValidatePartialPacketFilter(t *testing.T) {
 	config.PacketFilter = "fec"
 	require.NoError(t, config.Validate(), "a receiver may set only the type")
 
-	config.PacketFilter = "fec,rows:5"
+	config.PacketFilter = "fec,rows:0"
 	require.ErrorContains(t, config.Validate(), "PacketFilter")
 }
