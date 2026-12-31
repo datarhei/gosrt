@@ -168,9 +168,18 @@ func (s *server) handleConnect(req srt.ConnRequest) srt.ConnType {
 			return srt.REJECT
 		}
 
-		if req.IsEncrypted() {
+		// With a passphrase, only encrypted connections are accepted. Without one, an encrypted caller is
+		// rejected by Accept (EnforcedEncryption).
+		if len(s.passphrase) != 0 {
+			if !req.IsEncrypted() {
+				s.log("CONNECT", "FORBIDDEN", u.Path, "not encrypted", client)
+				req.Reject(srt.REJ_UNSECURE)
+				return srt.REJECT
+			}
+
 			if err := req.SetPassphrase(s.passphrase); err != nil {
 				s.log("CONNECT", "FORBIDDEN", u.Path, err.Error(), client)
+				req.Reject(srt.REJ_BADSECRET)
 				return srt.REJECT
 			}
 		}

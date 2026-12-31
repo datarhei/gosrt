@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- The example server (`contrib/server`) accepted callers that don't encrypt although `-passphrase` was set, so they could publish and subscribe without it. They are rejected with `REJ_UNSECURE` now, and a caller with another passphrase with `REJ_BADSECRET` instead of `REJ_PEER`.
 - Packets rebuilt by the FEC filter were counted as received retransmits (`PktRecvRetrans`), because they carry the retransmitted flag. With reordering, the filter often rebuilds packets that are only late, so the statistic showed several times the actual retransmissions. They are counted in `PktRecvFilterSupply` now (#208).
 - A listener with a `PacketFilter` closed the connection of an HSv4 caller (libsrt before v1.3) right after the handshake ("Local requires PACKET_FILTER but peer did not set it"). An HSv4 caller can't ask for a filter, so the connection is established without one, as in libsrt.
 - Accept a handshake extension message (HSREQ, HSRSP) that is longer than 12 bytes, as libsrt does. The development version of libsrt 1.6 appends its instance ID, and connections to and from it failed.
