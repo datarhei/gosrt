@@ -131,11 +131,16 @@ func (c *crypto) UnmarshalKM(km *packet.CIFKeyMaterialExtension, passphrase stri
 		return ErrInvalidWrap
 	}
 
+	// The salt is taken over only after the key has been unwrapped, as libsrt's hcryptCtx_Rx_ParseKM does with a
+	// copy of its context. The salt is part of the counter of AES-CTR, so a refused key material mustn't change
+	// how the packets of the current key are decrypted.
+	salt := c.salt
 	if len(km.Salt) != 0 {
-		copy(c.salt, km.Salt)
+		salt = make([]byte, len(c.salt))
+		copy(salt, km.Salt)
 	}
 
-	kek, err := c.calculateKEK(passphrase, c.salt, c.keyLength)
+	kek, err := c.calculateKEK(passphrase, salt, c.keyLength)
 	if err != nil {
 		return err
 	}
@@ -148,6 +153,8 @@ func (c *crypto) UnmarshalKM(km *packet.CIFKeyMaterialExtension, passphrase stri
 	if len(unwrap) != wrapLength {
 		return ErrInvalidWrap
 	}
+
+	copy(c.salt, salt)
 
 	switch km.KeyBasedEncryption {
 	case packet.EvenKeyEncrypted:

@@ -335,3 +335,28 @@ func TestEncode(t *testing.T) {
 		require.Equal(t, 0, x, "keylength: %d", test.keylength)
 	}
 }
+
+// A refused key material doesn't change how the packets of the current key are decrypted, as libsrt.
+func TestRefusedKeyMaterialKeepsTheCurrentKey(t *testing.T) {
+	local, err := New(16)
+	require.NoError(t, err)
+	peer, err := New(16)
+	require.NoError(t, err)
+	other, err := New(16)
+	require.NoError(t, err)
+
+	km := &packet.CIFKeyMaterialExtension{}
+	require.NoError(t, peer.MarshalKM(km, "foobarfoobar", packet.EvenKeyEncrypted))
+	require.NoError(t, local.UnmarshalKM(km, "foobarfoobar"))
+
+	// Key material with another passphrase is refused ...
+	km = &packet.CIFKeyMaterialExtension{}
+	require.NoError(t, other.MarshalKM(km, "another-secret", packet.OddKeyEncrypted))
+	require.Error(t, local.UnmarshalKM(km, "foobarfoobar"))
+
+	// ... and doesn't change how packets with the current key are decrypted
+	data := []byte("Hello World!")
+	require.NoError(t, peer.EncryptOrDecryptPayload(data, packet.EvenKeyEncrypted, 42))
+	require.NoError(t, local.EncryptOrDecryptPayload(data, packet.EvenKeyEncrypted, 42))
+	require.Equal(t, "Hello World!", string(data))
+}
