@@ -97,6 +97,8 @@ type AcceptFunc func(req ConnRequest) ConnType
 type Listener interface {
 	// Accept2 waits for new connections.
 	// On closing the err will be ErrListenerClosed.
+	//
+	// In v1.0 it will be renamed to Accept, which replaces the deprecated Accept.
 	Accept2() (ConnRequest, error)
 
 	// Accept waits for new connections. For each new connection the AcceptFunc

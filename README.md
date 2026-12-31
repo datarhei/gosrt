@@ -62,6 +62,7 @@ The parts that are implemented are based on what has been published in the SRT R
 - [UDP socket buffers](#udp-socket-buffers)
 - [Logging](#logging)
 - [Docker](#docker)
+- [Deprecations](#deprecations)
 
 ## Requirements
 
@@ -587,10 +588,10 @@ In the contributed server you see an example of how logging is used. Here's the 
 ```go
 logger := srt.NewLogger([]string{"connection", "handshake"})
 
-config := srt.DefaultConfig
+config := srt.DefaultConfig()
 config.Logger = logger
 
-ln, err := srt.Listen("udp", ":6000", config)
+ln, err := srt.Listen("srt", ":6000", config)
 if err != nil {
     // handle error
 }
@@ -602,7 +603,7 @@ go func() {
 }()
 
 for {
-    conn, mode, err := ln.Accept(acceptFn)
+    req, err := ln.Accept2()
     ...
 }
 ```
@@ -688,3 +689,14 @@ You can run `make logtopics` in order to extract the list of topics.
 
 The docker image you can build with `docker build -t srt .` provides the example SRT client and server as mentioned in the paragraph above.
 E.g. run the server with `docker run -it --rm -p 6001:6001/udp srt srt-server -addr :6001`.
+
+## Deprecations
+
+The following API is deprecated and will be removed in v1.0. Until then it keeps working, but new code shouldn't use it.
+
+| Deprecated                         | Since  | Replacement                                                                                                                |
+| ---------------------------------- | ------ | -------------------------------------------------------------------------------------------------------------------------- |
+| `Listener.Accept(AcceptFunc)`      | v0.7.0 | `Listener.Accept2()`, then `ConnRequest.Accept()` or `ConnRequest.Reject()`, see the [Listener example](#listener-example) |
+| `ConnRequest.SetRejectionReason()` | v0.7.0 | `ConnRequest.Reject()` with the reason                                                                                     |
+
+In v1.0, `Listener.Accept2()` will be renamed to `Listener.Accept()`, which replaces the deprecated one. Code that uses `Accept2()` then only has to be renamed.

@@ -51,6 +51,7 @@ The project is before 1.0.0: API breaks are allowed, but they have to be marked 
 ## Conventions
 
 - **CHANGELOG.md** follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Every user-visible change gets an entry under "Unreleased" (Added, Changed, Deprecated, Removed, Fixed, Security), written for users, with the PR number if there is one, and "(breaking change)" for API breaks. Tests, CI, and refactoring don't get entries.
+- **Deprecations**: mark deprecated API with a `// Deprecated:` comment that names the replacement, add it to the "Deprecations" section of the README (with the version since when), and to the CHANGELOG under "Deprecated". It is removed in v1.0.
 - **README.md** documents user-facing features and configuration. When you add a log topic, run `make logtopics` and update the list in the README.
 - **Log topics** have the form `area:direction:type`, e.g. `control:recv:ACK:dump`, `data:recv:bufferfull`.
 - **Code comments** explain why, and refer to libsrt or the SRT RFC draft (section numbers like "4.8.1. Packet Acknowledgement") where it applies.
@@ -80,7 +81,7 @@ Bugs that exist on `main` and are not fixed yet:
 The API needs a clean-up before 1.0:
 
 - Errors and close reasons: return `io.EOF` only for a graceful close by the peer (as the `io` package requires, unwrapped), and wrapped errors for everything else (like `net.ErrClosed`), then decide whether `CloseReason()` stays.
-- Deprecated API (`Listener.Accept`, `ConnRequest.SetRejectionReason`).
+- Remove the deprecated API (see "Deprecations" in the README), and rename `Listener.Accept2` to `Accept`.
 - `Config` fields that are accepted but have no effect (`SendBufferSize`, `GroupConnect`, `IPv6Only`, `MessageAPI`, and others).
 - Misspelled constants in package `packet` (`CRTLTYPE_DROPREQ`, `CRTLTYPE_PEERERROR`).
 - The optional interfaces in package `congestion` could become part of the main interfaces.
