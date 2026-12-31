@@ -2,6 +2,7 @@
 package crypto
 
 import (
+	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/pbkdf2"
@@ -30,6 +31,9 @@ type Crypto interface {
 	// EncryptOrDecryptPayload encrypts or decrypts the data of a packet with an even or odd SEK and
 	// the sequence number.
 	EncryptOrDecryptPayload(data []byte, key packet.PacketEncryption, packetSequenceNumber uint32) error
+
+	// Clone returns a copy with the same salt and SEKs. Changes to one don't affect the other.
+	Clone() Crypto
 }
 
 // crypto implements the Crypto interface
@@ -76,6 +80,15 @@ func New(keyLength int) (Crypto, error) {
 	c.oddSEK = sek
 
 	return c, nil
+}
+
+func (c *crypto) Clone() Crypto {
+	return &crypto{
+		salt:      bytes.Clone(c.salt),
+		keyLength: c.keyLength,
+		evenSEK:   bytes.Clone(c.evenSEK),
+		oddSEK:    bytes.Clone(c.oddSEK),
+	}
 }
 
 func (c *crypto) GenerateSEK(key packet.PacketEncryption) error {

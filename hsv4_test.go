@@ -109,7 +109,7 @@ func hsv4HSResponse(t *testing.T) packet.Packet {
 // hsv4KMResponse returns the KMRSP that echoes the key material of c.
 func hsv4KMResponse(t *testing.T, c *srtConn) packet.Packet {
 	km := &packet.CIFKeyMaterialExtension{}
-	require.NoError(t, c.crypto.MarshalKM(km, c.config.Passphrase, packet.EvenKeyEncrypted))
+	require.NoError(t, c.sendCrypto.MarshalKM(km, c.config.Passphrase, packet.EvenKeyEncrypted))
 
 	return hsv4Response(t, packet.EXTTYPE_KMRSP, km)
 }

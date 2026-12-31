@@ -50,7 +50,7 @@ func newUndecryptTest(t *testing.T) *undecryptTest {
 	u.c = &srtConn{
 		recv:            u.recv,
 		snd:             live.NewSender(live.SendConfig{InitialSequenceNumber: circular.New(0, packet.MAX_SEQUENCENUMBER)}),
-		crypto:          u.cr,
+		recvCrypto:      u.cr,
 		config:          DefaultConfig(),
 		start:           time.Now(),
 		tsbpdDelay:      1_000_000_000, // no delivery until tick() with undecryptTestLate

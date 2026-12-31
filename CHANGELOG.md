@@ -15,12 +15,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- A connection has separate keys for sending and receiving, as libsrt: a key material request of the peer changes the keys it receives with, its own key refresh the keys it sends with. Before, the sender switched to the peer's new key, so it didn't follow its own `KMRefreshRate` anymore (#216).
+- `crypto.Crypto` has a new method `Clone` (breaking change for other implementations of the interface) (#216).
 - The packet filter (FEC) is negotiated as in libsrt: a listener with a `PacketFilter` doesn't impose it on a caller that doesn't ask for one anymore, the connection is established without a filter. A listener without a `PacketFilter` uses the caller's filter instead of ignoring it, which a libsrt caller with FEC rejected; if GoSRT doesn't support it, the connection is rejected with `REJ_FILTER`. A listener without a `PacketFilter` thus serves callers with and without FEC (#211).
 - The default FEC `layout` is `staircase`, as in libsrt, instead of `even`. It has no effect with row FEC only, which was the only one supported until now. With columns, a libsrt receiver arranges the columns by its own layout, so the defaults have to match (#214).
 - `PktSent`/`ByteSent` and `PktRecv`/`ByteRecv` in the statistics include the control packets of the packet filter (FEC), and `PktRecv`/`ByteRecv` don't include the packets it rebuilt anymore, which are counted in `PktRecvFilterSupply` only, as in libsrt. `MbpsSendRate` and `MbpsRecvRate` in the interval statistics change accordingly. Without a packet filter nothing changes (#208).
 
 ### Fixed
 
+- A key material request (KMREQ) that repeated the last one, e.g. because the peer didn't get the response, was refused as an attempt to replace the key in use and not answered. It's answered again now, as in libsrt (#216).
+- A key material request for the key in use was refused and not answered, so a relay that forwards the key material of another sender, e.g. srt-splice, couldn't connect a GoSRT receiver. It replaces the receive key now, as in libsrt (#216).
+- When both sides of a connection sent encrypted data and refreshed their keys, the refreshes of one side replaced the keys of the other, and the data was decrypted to garbage (#216).
 - A key material request that was refused, e.g. because of another passphrase, still changed the salt, so the packets of the key in use were decrypted to garbage until the next valid request. The salt is only taken over with a valid key now, as in libsrt (#215).
 - The example server (`contrib/server`) accepted callers that don't encrypt although `-passphrase` was set, so they could publish and subscribe without it. They are rejected with `REJ_UNSECURE` now, and a caller with another passphrase with `REJ_BADSECRET` instead of `REJ_PEER`.
 - Packets rebuilt by the FEC filter were counted as received retransmits (`PktRecvRetrans`), because they carry the retransmitted flag. With reordering, the filter often rebuilds packets that are only late, so the statistic showed several times the actual retransmissions. They are counted in `PktRecvFilterSupply` now (#208).

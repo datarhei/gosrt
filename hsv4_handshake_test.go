@@ -264,18 +264,18 @@ func TestHSv4InitialKeyMaterial(t *testing.T) {
 
 		c.cryptoLock.Lock()
 		require.Equal(t, packet.EvenKeyEncrypted, c.keyBaseEncryption)
-		require.NoError(t, c.crypto.EncryptOrDecryptPayload(data, packet.EvenKeyEncrypted, 42))
+		require.NoError(t, c.recvCrypto.EncryptOrDecryptPayload(data, packet.EvenKeyEncrypted, 42))
 		c.cryptoLock.Unlock()
 
 		require.Equal(t, "Hello World!", string(data))
 
-		// A request for the key that is already in use is invalid
+		// The same request again, e.g. because the response got lost, is answered again, as libsrt
 		c.handlePacket(hsv4Response(t, packet.EXTTYPE_KMREQ, km))
 		synctest.Wait()
-		require.Equal(t, uint64(1), invalidPackets(c))
+		require.Equal(t, uint64(0), invalidPackets(c))
 
 		sent.lock.Lock()
-		require.Len(t, sent.kmrsp, 1)
+		require.Len(t, sent.kmrsp, 2)
 		sent.lock.Unlock()
 	})
 }

@@ -31,7 +31,7 @@ func encryptMemPair(t *testing.T, client, server *srtConn) {
 
 	for c, cr := range map[*srtConn]crypto.Crypto{client: clientCrypto, server: serverCrypto} {
 		c.cryptoLock.Lock()
-		c.crypto = cr
+		c.setKeys(cr)
 		c.keyBaseEncryption = packet.EvenKeyEncrypted
 		c.cryptoLock.Unlock()
 	}
@@ -177,7 +177,7 @@ func TestRetransmitKeepsKeyRefresh(t *testing.T) {
 			c := &srtConn{
 				config:                 cfg,
 				start:                  time.Now(),
-				crypto:                 cr,
+				sendCrypto:             cr,
 				keyBaseEncryption:      packet.EvenKeyEncrypted,
 				kmPreAnnounceCountdown: test.preAnnounceCountdown,
 				kmRefreshCountdown:     test.refreshCountdown,

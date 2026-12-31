@@ -203,9 +203,14 @@ type srtConn struct {
 
 	config Config
 
-	crypto                 crypto.Crypto
+	// The keys for sending and for receiving are separate, as libsrt's send and receive crypto contexts: a key
+	// material request of the peer changes the receive keys only, our own refresh the send keys only. After an
+	// HSv5 handshake, both are the keys of the handshake.
+	sendCrypto             crypto.Crypto
+	recvCrypto             crypto.Crypto
+	recvKM                 [4][]byte // the last key material accepted for the receive keys, by key (even, odd, both)
 	handshakeResp          *packet.CIFHandshake
-	keyBaseEncryption      packet.PacketEncryption
+	keyBaseEncryption      packet.PacketEncryption // the key the packets are sent with
 	kmPreAnnounceCountdown uint64
 	kmRefreshCountdown     uint64
 	kmConfirmed            bool
@@ -346,7 +351,6 @@ func newSRTConn(config srtConnConfig) *srtConn {
 		tsbpdDelay:                  config.tsbpdDelay,
 		peerTsbpdDelay:              config.peerTsbpdDelay,
 		initialPacketSequenceNumber: config.initialPacketSequenceNumber,
-		crypto:                      config.crypto,
 		keyBaseEncryption:           config.keyBaseEncryption,
 		onSend:                      config.onSend,
 		onShutdown:                  config.onShutdown,
@@ -360,6 +364,8 @@ func newSRTConn(config srtConnConfig) *srtConn {
 	if c.onShutdown == nil {
 		c.onShutdown = func(*srtConn) {}
 	}
+
+	c.setKeys(config.crypto)
 
 	c.nextACKNumber = circular.New(1, packet.MAX_TIMESTAMP)
 	c.ackNumbers = make(map[uint32]ackRecord)
@@ -510,7 +516,7 @@ func newSRTConn(config srtConnConfig) *srtConn {
 		hsrequestsCtx, c.stopHSRequests = context.WithCancel(c.ctx)
 		go c.sendHSRequests(hsrequestsCtx)
 
-		if c.crypto != nil {
+		if c.sendCrypto != nil {
 			var kmrequestsCtx context.Context
 			kmrequestsCtx, c.stopKMRequests = context.WithCancel(c.ctx)
 			go c.sendKMRequests(kmrequestsCtx)
@@ -798,9 +804,9 @@ func (c *srtConn) pop(p packet.Packet) {
 		// key flag names the key it has been encrypted with, which may not be the current one anymore. The receiver
 		// has that key until the next one is announced. And only new packets count towards the key refresh, see
 		// CSndBuffer::readData and checkSndKMRefresh in libsrt.
-		if c.crypto != nil && !p.Header().RetransmittedPacketFlag {
+		if c.sendCrypto != nil && !p.Header().RetransmittedPacketFlag {
 			p.Header().KeyBaseEncryptionFlag = c.keyBaseEncryption
-			c.crypto.EncryptOrDecryptPayload(p.Data(), p.Header().KeyBaseEncryptionFlag, p.Header().PacketSequenceNumber.Val())
+			c.sendCrypto.EncryptOrDecryptPayload(p.Data(), p.Header().KeyBaseEncryptionFlag, p.Header().PacketSequenceNumber.Val())
 
 			c.kmPreAnnounceCountdown--
 			c.kmRefreshCountdown--
@@ -825,7 +831,7 @@ func (c *srtConn) pop(p packet.Packet) {
 			if c.kmRefreshCountdown == c.config.KMRefreshRate-c.config.KMPreAnnounce {
 				// Decommission the previous key, resp. create a new SEK that will
 				// be used in the next switch.
-				c.crypto.GenerateSEK(c.keyBaseEncryption.Opposite())
+				c.sendCrypto.GenerateSEK(c.keyBaseEncryption.Opposite())
 			}
 		}
 		c.cryptoLock.Unlock()
@@ -1096,9 +1102,9 @@ func (c *srtConn) handleDataPacket(p packet.Packet) {
 	undecrypted := false
 
 	c.cryptoLock.Lock()
-	if c.crypto != nil {
+	if c.recvCrypto != nil {
 		if header.KeyBaseEncryptionFlag != 0 {
-			if err := c.crypto.EncryptOrDecryptPayload(p.Data(), header.KeyBaseEncryptionFlag, header.PacketSequenceNumber.Val()); err != nil {
+			if err := c.recvCrypto.EncryptOrDecryptPayload(p.Data(), header.KeyBaseEncryptionFlag, header.PacketSequenceNumber.Val()); err != nil {
 				undecrypted = true
 			}
 		} else {
@@ -1574,6 +1580,16 @@ func (c *srtConn) sendDropThreshold(peerTsbpdDelay uint64) uint64 {
 	return threshold + 20_000
 }
 
+// setKeys sets the keys of the handshake for sending and for receiving. cr is used for sending, a copy for
+// receiving, as libsrt clones the context of the handshake. cr may be nil for an unencrypted connection.
+func (c *srtConn) setKeys(cr crypto.Crypto) {
+	c.sendCrypto = cr
+	c.recvCrypto = nil
+	if cr != nil {
+		c.recvCrypto = cr.Clone()
+	}
+}
+
 // handleKMRequest checks if the key material is valid and responds with a KM response.
 func (c *srtConn) handleKMRequest(p packet.Packet) {
 	c.log("control:recv:KMReq:dump", func() string { return p.Dump() })
@@ -1594,49 +1610,62 @@ func (c *srtConn) handleKMRequest(p packet.Packet) {
 
 	c.log("control:recv:KMReq:cif", func() string { return cif.String() })
 
+	key := cif.KeyBasedEncryption
+	if key == packet.UnencryptedPacket || !key.IsValid() {
+		c.statisticsLock.Lock()
+		c.statistics.pktRecvInvalid++
+		c.statisticsLock.Unlock()
+		c.log("control:recv:KMReq:error", func() string { return "invalid KMReq: no key" })
+		return
+	}
+
 	c.cryptoLock.Lock()
 
-	if c.version == 4 && c.crypto == nil {
-		cr, err := crypto.New(int(cif.KLen))
+	// HSv4: the key is exchanged after the handshake, the first request creates the keys
+	cr := c.recvCrypto
+	if c.version == 4 && cr == nil {
+		var err error
+		cr, err = crypto.New(int(cif.KLen))
 		if err != nil {
 			c.log("control:recv:KMReq:error", func() string { return fmt.Sprintf("crypto: %s", err) })
 			c.cryptoLock.Unlock()
 			c.close(fmt.Errorf("%w: crypto: %s", ErrKeyMaterial, err))
 			return
 		}
-
-		c.keyBaseEncryption = cif.KeyBasedEncryption.Opposite()
-		c.crypto = cr
 	}
 
-	if c.crypto == nil {
+	if cr == nil {
 		c.log("control:recv:KMReq:error", func() string { return "connection is not encrypted" })
 		c.cryptoLock.Unlock()
 		return
 	}
 
-	if cif.KeyBasedEncryption == c.keyBaseEncryption {
-		c.statisticsLock.Lock()
-		c.statistics.pktRecvInvalid++
-		c.statisticsLock.Unlock()
-		c.log("control:recv:KMReq:error", func() string {
-			return "invalid KM request. wants to reset the key that is already in use"
-		})
-		c.cryptoLock.Unlock()
-		return
-	}
+	// As libsrt's HaiCrypt_Rx_Process: a request that is the same as the last one accepted for this key is
+	// answered again without changing the key, e.g. if the peer didn't get the response. Any other request
+	// replaces the receive key, even the one in use, e.g. when a relay forwards the key material of another
+	// sender. It doesn't change the keys we send with.
+	if !bytes.Equal(c.recvKM[key], p.Data()) {
+		if err := cr.UnmarshalKM(cif, c.config.Passphrase); err != nil {
+			c.statisticsLock.Lock()
+			c.statistics.pktRecvInvalid++
+			c.statisticsLock.Unlock()
+			c.log("control:recv:KMReq:error", func() string { return fmt.Sprintf("invalid KMReq: %s", err) })
+			c.cryptoLock.Unlock()
+			return
+		}
 
-	if err := c.crypto.UnmarshalKM(cif, c.config.Passphrase); err != nil {
-		c.statisticsLock.Lock()
-		c.statistics.pktRecvInvalid++
-		c.statisticsLock.Unlock()
-		c.log("control:recv:KMReq:error", func() string { return fmt.Sprintf("invalid KMReq: %s", err) })
-		c.cryptoLock.Unlock()
-		return
-	}
+		c.recvKM[key] = bytes.Clone(p.Data())
 
-	// Switch the keys
-	c.keyBaseEncryption = c.keyBaseEncryption.Opposite()
+		if c.recvCrypto == nil {
+			// HSv4: the listener sends with the key of the caller, as before the separation of the keys
+			c.recvCrypto = cr
+			c.sendCrypto = cr.Clone()
+			c.keyBaseEncryption = packet.EvenKeyEncrypted
+			if key == packet.OddKeyEncrypted {
+				c.keyBaseEncryption = packet.OddKeyEncrypted
+			}
+		}
+	}
 
 	c.cryptoLock.Unlock()
 
@@ -1671,7 +1700,7 @@ func (c *srtConn) handleKMResponse(p packet.Packet) {
 	c.cryptoLock.Lock()
 	defer c.cryptoLock.Unlock()
 
-	if c.crypto == nil {
+	if c.sendCrypto == nil {
 		c.log("control:recv:KMRes:error", func() string { return "connection is not encrypted" })
 		return
 	}
@@ -2040,14 +2069,14 @@ func (c *srtConn) sendKMRequests(ctx context.Context) {
 
 // sendKMRequest sends a KM request to the peer.
 func (c *srtConn) sendKMRequest(key packet.PacketEncryption) {
-	if c.crypto == nil {
+	if c.sendCrypto == nil {
 		c.log("control:send:KMReq:error", func() string { return "connection is not encrypted" })
 		return
 	}
 
 	cif := &packet.CIFKeyMaterialExtension{}
 
-	c.crypto.MarshalKM(cif, c.config.Passphrase, key)
+	c.sendCrypto.MarshalKM(cif, c.config.Passphrase, key)
 
 	p := packet.NewPacket(c.remoteAddr)
 
