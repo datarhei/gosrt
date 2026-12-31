@@ -18,7 +18,7 @@ Implementation of the SRT protocol in pure Go with minimal dependencies.
 - [SRT RFC](https://haivision.github.io/srt-rfc/draft-sharabayko-srt.html)
 - [SRT Technical Overview](https://github.com/Haivision/srt/files/2489142/SRT_Protocol_TechnicalOverview_DRAFT_2018-10-17.pdf)
 
-## Implementations
+## Implementation
 
 This implementation of the SRT protocol has live streaming of video/audio in mind. Because of this, the buffer mode and File Transfer
 Congestion Control (FileCC) are not implemented.
@@ -40,6 +40,28 @@ Congestion Control (FileCC) are not implemented.
 | ❌  | Connection Bonding                        |
 
 The parts that are implemented are based on what has been published in the SRT RFC.
+
+## Contents
+
+- [Requirements](#requirements)
+- [Installation](#installation)
+- [Caller example](#caller-example)
+- [Forward Error Correction (FEC)](#forward-error-correction-fec)
+  - [Example](#example)
+- [Listener example](#listener-example)
+- [Contributed client](#contributed-client)
+  - [SRT URL](#srt-url)
+  - [Usage](#usage)
+- [Contributed server](#contributed-server)
+  - [StreamID](#streamid)
+  - [Usage](#usage-1)
+  - [Encrypted streams](#encrypted-streams)
+- [Encryption](#encryption)
+- [Writing data](#writing-data)
+- [Receive buffer and flow control](#receive-buffer-and-flow-control)
+- [UDP socket buffers](#udp-socket-buffers)
+- [Logging](#logging)
+- [Docker](#docker)
 
 ## Requirements
 
@@ -384,7 +406,7 @@ ffplay -f mpegts -transtype live -i "srt://127.0.0.1:6001?streamid=/live/stream"
 You will most likely first see some error messages from `ffplay` because it tries to make sense of the received data until a keyframe arrives. If you
 get more errors during playback, you might increase the receive buffer by adding e.g. `-rcvlatency 1000000` to the command line.
 
-### Encryption
+### Encrypted streams
 
 The stream can be encrypted with a passphrase. First start the server with a passphrase. If you are using `srt-live-transmit`, the passphrase has to be at least 10 characters long otherwise it will not be accepted.
 
