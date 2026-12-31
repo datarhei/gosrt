@@ -104,8 +104,9 @@ func runLibsrtPublisherToGoSRT(t *testing.T, filter string, dropRate, burst int,
 		dropRate:             dropRate,
 		burst:                burst,
 		dropOriginalDataOnly: true,
-		// With bursts, the FEC is tested, not reordering: a libsrt receiver with the even layout misses the
-		// column FEC packets that arrive after the next matrix began.
+		// With bursts, the FEC is tested, not reordering: GoSRT sends all the column FEC packets of a matrix at
+		// once with the even layout, and a libsrt receiver doesn't use those that are reordered behind the next
+		// matrix (see the FEC layout in the README).
 		inOrder: burst > 1,
 	}
 	err := proxy.Start(fmt.Sprintf("127.0.0.1:%d", proxyPort), fmt.Sprintf("127.0.0.1:%d", listenPort))
@@ -225,8 +226,9 @@ func runGoSRTToLibsrtSubscriber(t *testing.T, filter string, dropRate, burst int
 		dropRate:             dropRate,
 		burst:                burst,
 		dropOriginalDataOnly: true,
-		// With bursts, the FEC is tested, not reordering: a libsrt receiver with the even layout misses the
-		// column FEC packets that arrive after the next matrix began.
+		// With bursts, the FEC is tested, not reordering: GoSRT sends all the column FEC packets of a matrix at
+		// once with the even layout, and a libsrt receiver doesn't use those that are reordered behind the next
+		// matrix (see the FEC layout in the README).
 		inOrder: burst > 1,
 	}
 	err := proxy.Start(fmt.Sprintf("127.0.0.1:%d", proxyPort), fmt.Sprintf("127.0.0.1:%d", listenPort))

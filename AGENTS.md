@@ -72,6 +72,7 @@ Bugs that exist on `main` and are not fixed yet:
 - `handleKeepAlive` echoes every KEEPALIVE back, which would ping-pong between two peers that both echo.
 - `handleACKACK` prunes old ACK numbers with a plain `<`, which isn't wrap-aware.
 - The live sender's message number is always 1.
+- The live sender doesn't pace its packets: it sends all the packets that are due in a tick (10 ms) at once, and the FEC packets right after the data packet that completes their group. libsrt sends one packet per send period, and an FEC packet takes the slot of the next data packet (`CUDT::packData`). Bursts are reordered more easily on the way, see the FEC `layout` in the README.
 - `Write` returns `io.EOF` when the write queue is full (after part of the data was queued) and for a zero-length write. `ReadPacket` returns `io.EOF` for a packet that arrives out of order, although the connection is still open.
 
 ## Before 1.0
